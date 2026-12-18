@@ -1,0 +1,110 @@
+import io
+import subprocess
+import tempfile
+import threading
+import unittest
+import wave
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import engine
+
+
+class AppTests(unittest.TestCase):
+    @patch.object(engine, "emit")
+    @patch.object(engine.requests, "post")
+    def test_cloud_answers(self, post, emit):
+        data = dict(id="t", cloud=True, key="test-key", title="Interview",
+                    context="", action="answer", question="Capital?", transcript="France")
+        response = post.return_value.__enter__.return_value
+        response.status_code = 200
+        response.iter_lines.return_value = [b'data: {"choices":[{"delta":{"content":"Paris"}}]}', b'data: [DONE]']
+        engine.generate(data, threading.Event())
+        req = post.call_args.kwargs
+        self.assertFalse(req["allow_redirects"])
+        self.assertNotIn("files", req)
+        self.assertNotIn(data["key"], str(req["json"]))
+        emit.assert_any_call("token", id="t", text="Paris")
+        response.status_code = 401
+        engine.generate(data, threading.Event())
+        emit.assert_any_call("error", id="t", message="NVIDIA HTTP 401. Check your API key.")
+        emit.assert_called_with("done", id="t", cancelled=False)
+
+    @patch.object(engine.requests, "post")
+    def test_parakeet(self, post):
+        post.return_value.status_code = 200
+        post.return_value.json.return_value = {"text": "Test sentence"}
+        self.assertEqual(engine.parakeet(bytes(32000), "test"), "Test sentence")
+        req = post.call_args.kwargs
+        self.assertFalse(req["allow_redirects"])
+        self.assertEqual(req["headers"]["Authorization"], "Bearer test")
+        with wave.open(io.BytesIO(req["files"]["file"][1])) as audio:
+            self.assertEqual(audio.getparams()[:4], (1, 2, 16000, 16000))
+        post.return_value.status_code = 401
+        self.assertRaises(ValueError, engine.parakeet, bytes(64), "invalid")
+
+    def test_document(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "sample.txt"
+            path.write_text("Data analyst", encoding="utf8")
+            self.assertEqual(engine.document(path), "Data analyst")
+
+    def test_speech(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "voice.wav"
+            script = """Add-Type -AssemblyName System.Speech
+$s=New-Object System.Speech.Synthesis.SpeechSynthesizer
+$s.SetOutputToWaveFile($args[0],(New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000,16,1)))
+$s.Speak('What is your name and where do you live')
+$s.Dispose()"""
+            ps = Path(folder) / "speech.ps1"
+            ps.write_text("$ErrorActionPreference='Stop'\n" + script)
+            subprocess.run(
+                ["powershell.exe", "-NoProfile", "-File", str(ps), str(path)],
+                check=True,
+            )
+            with wave.open(str(path)) as wav:
+                self.assertEqual(wav.getframerate(), 16000)
+                engine.model = engine.vosk.Model(
+                    str(engine.ROOT / "vosk-model-small-en-us-0.15")
+                )
+                raw = wav.readframes(wav.getnframes())
+                self.assertIn("name", self.simulate("mic", raw))
+                self.assertEqual("", self.simulate("system", b""))
+
+    def simulate(self, source, raw):
+        stop = threading.Event()
+        fake = MagicMock()
+        device = {
+            "defaultSampleRate": 16000,
+            "maxInputChannels": 1,
+            "index": 1,
+            "isLoopbackDevice": source == "system",
+        }
+        fake.get_device_info_by_index.return_value = device
+
+        def open_stream(**kwargs):
+            for i in range(0, len(raw), 3200):
+                kwargs["stream_callback"](raw[i : i + 3200], 1600, None, 0)
+            stream = MagicMock()
+            stream.__enter__.return_value.is_active.side_effect = lambda: (
+                stop.set() or True
+            )
+            return stream
+
+        fake.open.side_effect = open_stream
+        with (
+            patch.object(engine.pa, "PyAudio") as audio,
+            patch.object(engine, "emit") as emit,
+        ):
+            audio.return_value.__enter__.return_value = fake
+            engine.capture(source, "1", "test", stop)
+            events = emit.call_args_list
+            self.assertFalse(any(c.args[0] == "error" for c in events), events)
+            self.assertEqual(events[-1].args[0], "stopped")
+            return " ".join(c.kwargs["text"] for c in events if c.args[0] == "final")
+
+
+if __name__ == "__main__":
+    engine.vosk.SetLogLevel(-1)
+    unittest.main()

@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'"
+    />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Perch</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div id="windowbar">
+      <strong>Perch</strong>
+      <span id="sourceState"></span>
+      <div class="grip" title="Drag to move"></div>
+      <button
+        id="pass"
+        hidden
+        title="Pass clicks through this window. Ctrl+Shift+M restores controls."
+      >
+        Click-through
+      </button>
+      <button id="compact" hidden>Coach</button>
+      <button
+        id="collapse"
+        hidden
+        aria-label="Collapse overlay"
+        title="Collapse overlay"
+      >
+        ⌃
+      </button>
+      <button
+        id="hide" hidden
+        title="Hide and keep the session running (Ctrl+Shift+H)"
+        aria-label="Hide window"
+      >
+        Hide
+      </button>
+      <button id="dock" title="Minimize to floating bird and keep the session running" aria-label="Minimize to floating bird">−</button>
+      <button
+        id="close"
+        aria-label="Stop audio and minimize to floating bird"
+        title="Stop audio and minimize to floating bird"
+      >
+        ×
+      </button>
+    </div>
+    <aside>
+      <div class="brand">
+        <svg width="37" height="39" viewBox="0 0 40 40" aria-hidden="true">
+          <path
+            fill="#6346d7"
+            d="M3 39 6 15C8-2 32-4 34 13l6 6h-9C27 33 15 30 3 39"
+          />
+          <circle cx="24" cy="11" r="3" fill="white" />
+          <path d="M10 25q4-10 12-6-4 8-12 6" fill="#bef4d3" /></svg
+        >Perch
+      </div>
+      <nav>
+        <button data-page="Sessions">Sessions</button
+        ><button data-page="Library">Library</button
+        ><button data-page="Settings">Settings</button>
+      </nav>
+      <div class="local"><i></i><span id="status">Starting engine…</span></div>
+    </aside>
+    <main id="view"></main>
+    <dialog id="dialog"></dialog>
+    <div id="notice" role="status" hidden></div>
+    <script src="app.js"></script>
+  </body>
+</html>

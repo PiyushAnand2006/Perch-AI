@@ -1,0 +1,27 @@
+body { margin: 5px; }
+button {
+  display: grid;
+  place-items: center;
+  position: relative;
+  width: 50px;
+  height: 50px;
+  background: #f6fcff;
+  border: 1px solid #b6c9e4;
+  border-radius: 50%;
+  box-shadow: 0 1px 4px #28345550;
+  cursor: pointer;
+  user-select: none;
+}
+button:hover, button:focus-visible { outline: 2px solid #ac9dfa; }
+button:active { cursor: grabbing; }
+.listening::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 1px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #d92545;
+  border: 2px solid white;
+}

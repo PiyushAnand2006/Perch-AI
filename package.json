@@ -1,0 +1,10 @@
+{
+  "name": "perch-desktop",
+  "productName": "Perch",
+  "version": "1.0.0",
+  "main": "main.cjs",
+  "scripts": {
+    "start": ".runtime\\electron\\electron.exe .",
+    "test": "python test_app.py"
+  }
+}

@@ -1,0 +1,24 @@
+Perch Desktop | Windows x64
+
+Run the installer with your normal Windows account. Allow 2 GB of free disk space.
+Open Perch from Start or your desktop. No separate Python, Node or model download is required.
+Start a session and enable microphone or system audio when you are ready.
+Choose one installer. Both include local English speech recognition.
+Lite needs a key for AI answers. Offline includes Qwen for local answers.
+In Settings keep English speech engine on Local, choose NVIDIA under AI answers,
+paste your NVIDIA key and save. NVIDIA receives question text, transcript excerpts
+and selected references for answers. Only the separate NVIDIA speech setting
+sends audio. Only record with permission.
+Screen sharing can expose content. Check the participant view before sharing.
+
+Minimize to the bird with the minus button or click Perch during a call.
+Click the bird to return. Right-click it to stop audio or quit.
+Ctrl+Shift+H hides or restores Perch. Hiding does not stop audio.
+Quit before updating or uninstalling. Uninstall from Windows Settings > Apps.
+Uninstall keeps your local profile and saved sessions. Remove any saved key in Settings first.
+
+Independent software. No ParakeetAI account or subscription is included.
+Models: Qwen2.5-1.5B-Instruct Q4_K_M by Qwen and Vosk small English 0.15 by Alpha Cephei.
+Both are distributed under Apache License 2.0. See Apache-2.0.txt.
+Electron and Chromium notices are alongside Perch.exe. Python and package licenses
+are under resources/app/.runtime with their respective runtimes and packages.

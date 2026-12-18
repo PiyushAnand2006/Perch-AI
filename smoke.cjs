@@ -1,0 +1,210 @@
+const { app } = require("electron");
+const path = require("node:path"),
+  fs = require("node:fs");
+app.setPath("userData", path.resolve(".test-profile"));
+app.once("browser-window-created", (_, win) => {
+  const wc = win.webContents;
+  wc.once("did-finish-load", async () => {
+    try {
+      const run = (js) => wc.executeJavaScript(js);
+      const wait = async (expr) => {
+        for (let i = 0; i < 240; i++) {
+          if (await run(expr)) return;
+          await new Promise((r) => setTimeout(r, 250));
+        }
+        throw Error(
+          "Timed out: " +
+            expr +
+            " " +
+            (await run("document.body.innerText.slice(-500)")),
+        );
+      };
+      await wait("document.body.classList.contains('ready')");
+      const screenshot = async (name) => {
+        await run(
+          "new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))",
+        );
+        for (let i = 0; i < 5; i++) {
+          try {
+            const image = await wc.capturePage();
+            if (!image.isEmpty()) {
+              fs.writeFileSync(".test-profile/" + name + ".png", image.toPNG());
+              return;
+            }
+          } catch (e) {
+            if (!e.message.includes("UnknownVizError")) throw e;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 300));
+        }
+        console.warn("Screenshot unavailable", name);
+      };
+      await screenshot("home");
+      await run(
+        "localStorage.clear(); historyRows=[];docs=[];prefs.voice=false;go('Library');$('paste').click();$('name').value='Sample';$('text').value='I build tools for analysts.';modal.querySelector('form').requestSubmit();go();$('start').click();$('title').value='Data scientist';$('doc0').checked=true;$('auto').checked=true;modal.querySelector('form').requestSubmit();$('line').value='What is a primary key?';$('lineForm').requestSubmit()",
+      );
+      if (process.argv.includes("--layout")) {
+        await run(
+          "clearTimeout(autoTimer);current.answers.push({action:'answer',text:'A primary key uniquely identifies each row in a table.'});draw()",
+        );
+      }
+      await wait("current.answers.length===1");
+      console.log(await run("current.answers[0].text.slice(0,130)"));
+      await screenshot("call");
+      if (process.argv.includes("--layout")) {
+        await wait("document.body.classList.contains('collapsed')");
+        await run("$('floatChat').click()");
+      }
+      await wait("document.body.classList.contains('compact')");
+      await wait(
+        "!$('lines').offsetWidth && $('answers').offsetWidth>300 && view.scrollWidth<=view.clientWidth",
+      );
+      console.log("Coach bounds", win.getBounds());
+      if (Math.abs(win.getBounds().width - 748) > 2)
+        throw Error("Coach size incorrect");
+      await screenshot("coach");
+      if (await run("getComputedStyle(document.documentElement).backgroundColor !== 'rgba(0, 0, 0, 0)'"))
+        throw Error("Opaque background behind the coach");
+      if (process.argv.includes("--layout"))
+        await wait("document.activeElement === $('question')");
+      const bird = require("electron").BrowserWindow.getAllWindows().find(
+        w => w.webContents.getURL().endsWith("/bird.html")
+      );
+      if (!bird || bird.isVisible()) throw Error("Unexpected launcher state");
+      await run("$('floatDock').click()");
+      await new Promise(resolve => setTimeout(resolve, 350));
+      if (!bird.isVisible() || !bird.isContentProtected() || !bird.isAlwaysOnTop())
+        throw Error("Floating launcher missing or unprotected");
+      if (process.platform === "win32") {
+        for (const target of [win, bird]) {
+          const hwnd = target.getNativeWindowHandle().readUInt32LE(0);
+          const flags = Number(require("node:child_process").execFileSync("python",
+            ["-c", "import ctypes,sys; print(ctypes.windll.user32.GetWindowLongW(int(sys.argv[1]), -20))", String(hwnd)],
+            { windowsHide: true, encoding: "utf8" }));
+          // WS_EX_TOOLWINDOW excludes the window from Alt+Tab. WS_EX_APPWINDOW forces taskbar display.
+          if (!(flags & 0x80) || (flags & 0x40000)) throw Error("Unexpected Windows style " + flags.toString(16));
+        }
+        console.log("Both windows have the Windows tool window style");
+      }
+      await bird.webContents.executeJavaScript("document.querySelector('button').click()");
+      await new Promise(resolve => setTimeout(resolve, 350));
+      if (bird.isVisible() || !win.isVisible() || !await run("current.answers.length===1"))
+        throw Error("Launcher failed to restore the call");
+      console.log("Floating launcher and session restore passed");
+      if (process.argv.includes("--meet") && process.argv.includes("--layout")) {
+        const { BrowserWindow, screen } = require("electron");
+        const desktop = process.argv.includes("--desktop");
+        const control = new BrowserWindow({
+          ...(desktop ? screen.getPrimaryDisplay().bounds : win.getBounds()),
+          frame: false, focusable: desktop, title: "Perch screenshot check",
+          alwaysOnTop: !desktop, skipTaskbar: !desktop, backgroundColor: "#00f744",
+        });
+        await control.loadURL("data:text/html," + encodeURIComponent(desktop ?
+          '<title>Perch screenshot check</title><body style="margin:0;background:#183248;color:white;font:24px Segoe UI;text-align:center"><div style="margin:10px auto 0;width:748px;height:530px;display:grid;place-items:center;background:#00f744;color:#062e21;font:bold 46px Segoe UI">SCREENSHOT CONTROL</div><p>Perch · Windows capture test</p>' :
+          '<body style="display:grid;place-items:center;background:#00f744;font:bold 64px Arial"><div id="clock"></div><script>setInterval(()=>document.getElementById("clock").textContent="LIVE "+Math.floor(Date.now()/1000)%1000,250)</script>'
+        ));
+        win.moveTop();
+        const end = Date.now() + 12 * 60000;
+        while (Date.now() < end && !fs.existsSync(".test-profile/stop-" + process.pid)) {
+          const state = { visible: win.isVisible(), top: win.isAlwaysOnTop(), protected: win.isContentProtected() };
+          if (!state.visible || !state.top || !state.protected) {
+            control.hide();
+            throw Error("Overlay state changed " + JSON.stringify(state));
+          }
+          console.log("Protected coach over LIVE control", process.pid, Date.now());
+          await new Promise(resolve => setTimeout(resolve, 3000));
+        }
+        app.quit();
+        return;
+      }
+      await run("$('floatExpand').click()");
+      await wait("document.body.classList.contains('collapsed')");
+      console.log("Bar bounds", win.getBounds());
+      if (win.getBounds().height > 94) throw Error("Bar height incorrect");
+      await screenshot("bars");
+      if (!await run("$('liveText').textContent.includes('primary key') && $('floatTime').getBoundingClientRect().right<=innerWidth && $('floatExpand').getBoundingClientRect().bottom<=innerHeight"))
+        throw Error("Floating controls clipped or missing transcript");
+      await run("$('floatFull').click()");
+      await wait("!document.body.classList.contains('compact')");
+      await run("$('pass').click()");
+      await wait("document.body.classList.contains('passthrough')");
+      if (win.isFocusable()) throw Error("Click-through still focusable");
+      app.emit("second-instance");
+      await wait("!document.body.classList.contains('passthrough')");
+      if (!win.isFocusable()) throw Error("Focus recovery failed");
+      console.log(
+        "Compact overlay, collapse and click-through recovery passed",
+      );
+      if (process.argv.includes("--layout")) {
+        await run(`
+          persist(); const originalId=current.id;clearInterval(timer);go()
+          if(!currentlyActive())throw Error("Missing active session")
+          function currentlyActive(){return $('rows').textContent.includes('Active calls')}
+          document.querySelector('[data-details]').click()
+          $('company').value='Acme'
+          modal.querySelector('form').requestSubmit()
+          $('search').value='acme';list()
+          document.querySelector('[data-session]').click()
+          if(current.id!==originalId||current.lines.length!==1||current.answers.length!==1||current.company!=='Acme')throw Error('Edit failed')
+          $('exit').click();$('exit').click()
+          if(!$('rows').textContent.includes('Past calls'))throw Error('Missing past call')
+          $('sort').value='new';list()
+          document.querySelector('[data-details]').click()
+          if(!modal.innerText.includes('Acme'))throw Error('Missing company')
+          modal.querySelector('form').requestSubmit()
+          if(!current.ended)throw Error('Review failed')
+          true
+        `);
+        console.log(
+          "Active call edits, company search, past calls and review passed",
+        );
+        return app.quit();
+      }
+      await run("$('exit').click();$('notes').click()");
+      await wait("current.answers.length===2");
+      await run(
+        "$('question').value='What topic was discussed?';$('draft').requestSubmit()",
+      );
+      await wait(
+        "current.answers.length===3 && current.answers[2].action==='ask'",
+      );
+      await run(
+        "$('exit').click(); document.querySelector('[data-session]').click();if(!current.ended||current.answers[1].action!=='notes')throw Error('history');$('exit').click();$('practice').click();$('title').value='Web developer';modal.querySelector('form').requestSubmit()",
+      );
+      await wait("current.lines.some(l=>l.source==='mock')");
+      console.log(await run("current.lines[0].text"));
+      await run(
+        "$('exit').click();$('exit').click();$('start').click();$('save').checked=false;$('title').value='Temporary';modal.querySelector('form').requestSubmit();$('exit').click();if(JSON.parse(localStorage.sessions).length!==2)throw Error('temporary session stored');$('exit').click();modal.querySelector('form').requestSubmit();go('Settings');if(!$('mic'))throw Error('device fields')",
+      );
+      const fake =
+        "nvapi-" + require("node:crypto").randomBytes(16).toString("hex");
+      await run(
+        `$('speechKey').value='${fake}';$('provider').value='nvidia';$('body').querySelector('form').requestSubmit()`,
+      );
+      await wait("prefs.cloud && !$('speechKey').value");
+      const file = path.join(app.getPath("userData"), "parakeet.key");
+      if (
+        fs.readFileSync(file).includes(fake) ||
+        (await run(`JSON.stringify(localStorage).includes('${fake}')`))
+      )
+        throw Error("Plaintext key persisted");
+      if (!(await run("window.perch.key('status')")).saved)
+        throw Error("Key decryption failed");
+      await run("$('forgetKey').click()");
+      await wait("!prefs.cloud");
+      if (fs.existsSync(file)) throw Error("Key removal failed");
+      win.close();
+      await new Promise((r) => setTimeout(r, 350));
+      if (win.isDestroyed() || win.isVisible())
+        throw Error("Close to launcher failed");
+      app.emit("second-instance");
+      if (!win.isVisible()) throw Error("Window restore failed");
+      console.log("Desktop, launcher and encrypted key tests passed");
+      app.quit();
+    } catch (e) {
+      console.error(e);
+      process.exitCode = 1;
+      app.quit();
+    }
+  });
+});
+require("./main.cjs");

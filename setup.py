@@ -1,0 +1,94 @@
+"""Restore the project-local runtime on Windows x64 with Python 3.12."""
+
+import hashlib
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+root = Path(__file__).resolve().parent / ".runtime"
+
+
+def download(name, url, digest):
+    target = root / name
+    if not target.exists():
+        temp = target.with_suffix(".download")
+        subprocess.run(
+            ["curl.exe", "-fL", "--retry", "2", url, "-o", str(temp)], check=True
+        )
+    else:
+        temp = target
+    with temp.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest().upper() != digest:
+            raise ValueError(
+                f"Unexpected file hash for {temp}. Check the download before retrying."
+            )
+    if target != temp:
+        temp.replace(target)
+    return target
+
+
+def setup():
+    if (
+        sys.platform != "win32"
+        or sys.version_info[:2] != (3, 12)
+        or sys.maxsize < 2**32
+    ):
+        raise SystemExit("Use Windows x64 and 64-bit Python 3.12.")
+    root.mkdir(exist_ok=True)
+    pip = [sys.executable, "-m", "pip", "install", "--target"]
+    if not (root / "vosk").exists() or not (root / "pypdf").exists():
+        subprocess.run(
+            [
+                *pip,
+                str(root),
+                "vosk==0.3.45",
+                "pyaudiowpatch==0.2.12.9",
+                "pypdf==7.4.1",
+                "soxr==1.2.0",
+                "numpy==2.5.5",
+                "diskcache",
+                "jinja2",
+                "typing-extensions",
+            ],
+            check=True,
+        )
+    if not (root / "cpu/llama_cpp").exists():
+        subprocess.run(
+            [
+                *pip,
+                str(root / "cpu"),
+                "--no-deps",
+                "--only-binary=:all:",
+                "--extra-index-url",
+                "https://abetlen.github.io/llama-cpp-python/whl/cpu",
+                "llama-cpp-python==0.3.2",
+            ],
+            check=True,
+        )
+    if not (root / "electron/electron.exe").exists():
+        archive = download(
+            "electron.zip",
+            "https://github.com/electron/electron/releases/download/v45.8.0/electron-v45.8.0-win32-x64.zip",
+            "5FB3A836730C6252F53240E0BA40D0D4BFAD652760E8C2975331F4D3329AA025",
+        )
+        with zipfile.ZipFile(archive) as z:
+            z.extractall(root / "electron")
+    if not (root / "vosk-model-small-en-us-0.15/am/final.mdl").exists():
+        archive = download(
+            "speech.zip",
+            "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip",
+            "30F26242C4EB449F948E42CB302DD7A686CB29A3423A8367F99FF41780942498",
+        )
+        with zipfile.ZipFile(archive) as z:
+            z.extractall(root)
+    download(
+        "assistant.gguf",
+        "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf",
+        "6A1A2EB6D15622BF3C96857206351BA97E1AF16C30D7A74EE38970E434E9407E",
+    )
+    print("Ready. Open Start Perch.cmd")
+
+
+if __name__ == "__main__":
+    setup()
