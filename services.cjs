@@ -51,20 +51,14 @@ async function syncFolder(folder, password, device, local) {
     const stat = await fs.lstat(name);
     if (!stat.isFile() || stat.size > limit || stat.size < 45) throw Error("Invalid sync file");
     const bytes = await fs.readFile(name);
-    const key = await scrypt(password, bytes.subarray(0,16), 32);
-    const dec = crypto.createDecipheriv("aes-256-gcm",key,bytes.subarray(16,28));
-    dec.setAuthTag(bytes.subarray(28,44));
-    const clear = Buffer.concat([dec.update(bytes.subarray(44)),dec.final()]);
-    result = merge(result, JSON.parse(clear.toString("utf8")));
+    result = merge(result, await openSnapshot(password,bytes));
   }
-  const salt = crypto.randomBytes(16), iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv("aes-256-gcm",await scrypt(password,salt,32),iv);
-  const payload = Buffer.concat([cipher.update(JSON.stringify(result),"utf8"),cipher.final()]);
-  if (payload.length+44 > limit) throw Error("Sync data too large");
+  const bytes = await sealSnapshot(password,result);
   const dest = path.join(folder, "Perch-"+device+".sync");
-  const temp = dest+"."+crypto.randomUUID()+".tmp";
-  await fs.writeFile(temp, Buffer.concat([salt,iv,cipher.getAuthTag(),payload]), {flag:"wx"});
-  await fs.rename(temp,dest);
+  const temp=dest+"."+crypto.randomUUID()+".tmp";
+  await fs.writeFile(temp,bytes,{flag:"wx"});
+  try { await fs.rename(temp,dest); }
+  finally { await fs.rm(temp,{force:true}); }
   return result;
 }
 
@@ -186,3 +180,55 @@ async function describePreview(jpeg) {
   return result.response.trim().slice(0,1800);
 }
 Object.assign(module.exports,{publicPage,pageText,publicAddress,describePreview});
+
+async function openSnapshot(password,bytes) {
+  if(bytes.length<45 || bytes.length>limit) throw Error("Invalid encrypted snapshot");
+    const key = await scrypt(password, bytes.subarray(0,16), 32);
+    const dec = crypto.createDecipheriv("aes-256-gcm",key,bytes.subarray(16,28));
+    dec.setAuthTag(bytes.subarray(28,44));
+    const clear = Buffer.concat([dec.update(bytes.subarray(44)),dec.final()]);
+    return JSON.parse(clear.toString("utf8"));
+}
+async function sealSnapshot(password,result) {
+  const salt = crypto.randomBytes(16), iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm",await scrypt(password,salt,32),iv);
+  const payload = Buffer.concat([cipher.update(JSON.stringify(result),"utf8"),cipher.final()]);
+  if (payload.length+44 > limit) throw Error("Sync data too large");
+  return Buffer.concat([salt,iv,cipher.getAuthTag(),payload]);
+}
+
+// One authenticated snapshot, with GitHub's blob SHA guarding concurrent edits.
+async function syncAccount({repository,token,password,data}) {
+  validate(data);
+  if(typeof repository!=="string" || !/^[a-zA-Z0-9][a-zA-Z0-9-]*\/[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(repository) ||
+     repository.toLowerCase()==="piyushanand2006/perch-ai" ||
+     typeof token!=="string" || !/^github_pat_[A-Za-z0-9_]{30,255}$/.test(token) ||
+     typeof password!=="string" || password.length<12 || password.length>256)
+    throw Error("Invalid account settings");
+  const base="https://api.github.com/repos/"+repository;
+  const headers={Authorization:"Bearer "+token,Accept:"application/vnd.github+json"};
+  const options=()=>({headers,redirect:"error",signal:AbortSignal.timeout(30000)});
+  const info=await fetch(base,options());
+  if(!info.ok) throw Error("Account inaccessible");
+  const meta=await info.json();
+  if(meta.private!==true || meta.full_name?.toLowerCase()!==repository.toLowerCase() || !meta.permissions?.push)
+    throw Error("Choose a private writable repository");
+  const endpoint=base+"/contents/perch-v1.sync";
+  const read=await fetch(endpoint,options());
+  let result=data,sha;
+  if(read.ok){
+    const file=await read.json();
+    if(file.type!=="file" || file.encoding!=="base64" || !file.content || !file.sha)
+      throw Error("Unsupported snapshot");
+    result=merge(data,await openSnapshot(password,Buffer.from(file.content,"base64")));
+    sha=file.sha;
+  } else if(read.status!==404) throw Error("Account read failed");
+  const bytes=await sealSnapshot(password,result);
+  if(bytes.length>1000000) throw Error("Use folder sync for large collections");
+  const write=await fetch(endpoint,{...options(),method:"PUT",
+    headers:{...headers,"Content-Type":"application/json"},
+    body:JSON.stringify({message:"Sync encrypted Perch snapshot",sha,content:bytes.toString("base64")})});
+  if(!write.ok) throw Error("Account changed or inaccessible");
+  return result;
+}
+module.exports.syncAccount=syncAccount;

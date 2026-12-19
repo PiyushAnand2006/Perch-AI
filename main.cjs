@@ -66,6 +66,10 @@ else {
           } catch { return {error:"Could not download or verify Qwen. Check network and disk space."}; }
           finally {downloading=false;}
         }
+        if (action === "account-sync") {
+          try { return {data:await require("./services.cjs").syncAccount(input)}; }
+          catch { return {error:"Sync failed. Check private repository access and passphrase. Retry conflicts or use folder sync for snapshots above 1 MB."}; }
+        }
         if (action === "sync") {
           const choice = await dialog.showOpenDialog(win, {title:"Choose your private Perch sync folder", properties:["openDirectory","createDirectory"]});
           if (choice.canceled) return {};
@@ -196,6 +200,7 @@ else {
         Math.max(a.y, Math.min(b.y, a.y+a.height-b.height)));
       bird.showInactive();
     };
+    let generationEpoch = 0;
     const pending = new Map();
     function stopAudio() {
       for (const source of ["mic", "system"]) {
@@ -275,6 +280,7 @@ else {
         event.preventDefault();
         dock();
         stopAudio();
+        generationEpoch++;
         send({ type: "cancel" });
         emit({ type: "closed-to-icon" });
       }
@@ -434,6 +440,7 @@ else {
     });
     win.webContents.on("did-start-loading", () => {
       stopAudio();
+      generationEpoch++;
       send({ type: "cancel" });
     });
     ipcMain.on("command", async (e, data) => {
@@ -589,9 +596,11 @@ else {
           send(data);
           break;
         case "generate": {
+          const epoch = ++generationEpoch;
           let key = "";
           if (data.cloud === true) {
             try { key = await savedKey(); } catch {}
+            if (epoch !== generationEpoch) break;
             if (!key && !data.fallback) {
               emit({type:"error", message:"Save your NVIDIA key in Settings before requesting answers."});
               emit({type:"done", id:data.id, cancelled:true});
@@ -601,8 +610,11 @@ else {
           send({...data, key});
           break;
         }
-        case "devices":
         case "cancel":
+          generationEpoch++;
+          send(data);
+          break;
+        case "devices":
         case "detect":
           send(data);
       }

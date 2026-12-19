@@ -75,10 +75,14 @@ app.once("browser-window-created", (_, win) => {
         throw Error("Opaque background behind the coach");
       if (process.argv.includes("--layout"))
         await wait("document.activeElement === $('question')");
-      const bird = require("electron").BrowserWindow.getAllWindows().find(
+      const findBird = () => require("electron").BrowserWindow.getAllWindows().find(
         w => w.webContents.getURL().endsWith("/bird.html")
       );
-      if (!bird || bird.isVisible()) throw Error("Unexpected launcher state");
+      // The hidden launcher's renderer can finish after the main window.
+      for(let i=0; i<100 && !findBird(); i++) await new Promise(r=>setTimeout(r,100));
+      const bird=findBird();
+      if(!bird) throw Error("Launcher did not load");
+      if(bird.isVisible()) throw Error("Launcher visible before docking");
       await run("$('floatDock').click()");
       await new Promise(resolve => setTimeout(resolve, 350));
       if (!bird.isVisible() || !bird.isContentProtected() || !bird.isAlwaysOnTop())

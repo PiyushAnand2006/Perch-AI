@@ -1,5 +1,7 @@
 # Perch for Windows
 
+See [app capture, voice grouping and encrypted account sync](README.md#new-in-130) and [live voice practice](README.md#mock-interviews) for the current audio and sync controls.
+
 For Windows x64, start with [Web setup](README.md#download-and-install) to download speech during setup. For bundled speech, install **Perch Lite** for local transcription and NVIDIA answers, or **Perch Offline** for bundled local answers and optional NVIDIA support. All include Python, Electron and Vosk. Lite can download Qwen separately in Settings. Install one edition at a time. Quit before upgrading and uninstall before switching editions. Your user profile is retained.
 
 The **Start Perch.cmd** development launcher uses Python 3.12 from PATH. Perch is independent of the ParakeetAI installation and account.
@@ -15,7 +17,7 @@ The **Start Perch.cmd** development launcher uses Python 3.12 from PATH. Perch i
 
 ## Version 1.2.0
 
-See [new features and usage](README.md#whats-new-in-120).
+See [new features and usage](README.md#settings-and-review-tools).
 
 ## Version 1.1.0
 

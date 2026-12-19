@@ -87,7 +87,7 @@ function sourceState() {
   for (const src of ["mic", "system"])
     $("float-" + src)?.setAttribute("aria-pressed", String(!!audio[src]));
   $("sourceState").textContent = Object.keys(audio)
-    .map((s) => (s === "mic" ? "Mic" : "System"))
+    .map((s) => (s === "mic" ? "Mic" : String(prefs.system).startsWith("app:") ? "App" : "System"))
     .join(" + ");
 }
 for (const id of ["hide", "close", "pass", "dock"])
@@ -340,6 +340,10 @@ function settings() {
   $("body").innerHTML =
     `<form class="box"><h2>Audio sources</h2><p>Audio starts only when you turn on a source inside a call.</p>
     <div class="stack" id="devices"></div>
+    <button type="button" class="small" id="refreshDevices">Refresh apps and devices</button>
+    <small>App entries capture a process and its children, including other browser tabs. Re-select after restarting the app.</small>
+    ${check("speakers","Separate other speakers locally (experimental)",prefs.speakers)}
+    <small>With consent, group similar voices during system capture. Short phrases may stay unlabeled. Voice vectors are discarded on stop.</small>
     <h2>Transcription</h2>
     ${select(
       "provider",
@@ -385,6 +389,7 @@ function settings() {
     <p class="hint">Detection checks Windows activity for common meeting apps and browsers. It can miss meetings or flag other microphone use. No audio is recorded by detection.</p>
     <div class="actions"><button class="primary">Save settings</button></div></form>`;
   deviceFields();
+  $("refreshDevices").onclick=()=>send({type:"devices"});
   $("audioTest").onclick=audioTest;
   if ($("getModel")) $("getModel").onclick=async e=>{
     const b=e.currentTarget;
@@ -444,7 +449,7 @@ function settings() {
       vocabulary:$("vocabulary").value, fallback:!!$("fallback")?.checked,
       smallModel: $("answerProvider").value === "small",
     };
-    for (const id of ["auto", "save", "voice", "detect", "callKeys", "questions", "clean", "punctuate"])
+    for (const id of ["auto", "save", "voice", "detect", "callKeys", "questions", "clean", "punctuate", "speakers"])
       next[id] = $(id).checked;
     const key = field.value.trim();
     const result = await window.perch.key(key ? "save" : "status", key);
@@ -467,7 +472,12 @@ function serviceSettings() {
     <p>Select a private OneDrive or other synced folder on each PC. Sync merges saved sessions and documents. Newer edits win and deletions propagate. Keys and audio stay local.</p>
     <label>Shared passphrase<input id="syncPass" type="password" autocomplete="off" maxlength="256" placeholder="At least 12 characters"></label>
     <small>Keep this passphrase safe. It cannot be recovered.</small>
-    <button id="syncNow">Choose folder and sync</button><p role="status" id="syncStatus"></p>
+    <button id="syncNow">Choose folder and sync</button>
+    <details><summary>Sync with a private GitHub account</summary>
+    <p>Use a dedicated private repository and the shared passphrase above. GitHub keeps encrypted versions in commit history. Deletions sync. Limit 1 MB.</p>
+    <label>Private repository<input id="syncRepo" placeholder="owner/perch-vault" autocomplete="off"></label>
+    <label>Fine-grained token for this repository only · Contents read/write<input id="syncToken" type="password" autocomplete="off"></label>
+    <button id="accountSync" type="button">Merge and upload encrypted sessions and documents</button></details><p role="status" id="syncStatus"></p>
     <h2>Updates and startup</h2><p id="version"></p>
     ${check("login","Open Perch at Windows sign-in",read("login",false))}
     ${check("updates","Check GitHub automatically at startup",read("updates",false))}
@@ -502,18 +512,25 @@ function serviceSettings() {
       } finally {button.disabled=false;}
     };
   }
-  $("syncNow").onclick=async ()=>{
+  $("syncNow").onclick=()=>syncNow(false);
+  $("accountSync").onclick=()=>syncNow(true);
+  async function syncNow(account){
     const message=$("syncStatus"), pass=$("syncPass");
     if (pass.value.length<12) {message.textContent="Use at least 12 characters.";return;}
     const device=read("deviceId",null) || uuid();
     if (!store("deviceId",device)) return;
     const data={sessions:historyRows,docs,deleted:read("deleted",[])};
     const payload={device,password:pass.value,data};
+    if(account){
+      payload.repository=$("syncRepo").value.trim();
+      payload.token=$("syncToken").value.trim();
+      $("syncToken").value="";
+    }
     pass.value="";
     message.textContent="Syncing…";
     document.body.inert=true;
     try {
-      const r=await manage("sync",payload);
+      const r=await manage(account?"account-sync":"sync",payload);
       if (!r.data) {message.textContent=r.error || "Sync canceled.";return;}
       const prior=["sessions","documents","deleted"].map(k=>[k,localStorage.getItem(k)]);
       try {
@@ -532,6 +549,7 @@ function serviceSettings() {
   };
 }
 function deviceFields() {
+  const selected = Object.fromEntries(["mic","system"].map(k=>[k,$(k)?.value ?? prefs[k] ?? ""]));
   $("devices").innerHTML = ["mic", "system"]
     .map((src) =>
       select(
@@ -539,11 +557,13 @@ function deviceFields() {
         src === "mic" ? "Microphone" : "System audio",
         [
           ["", "Windows default"],
+          ...(selected[src] && !devices.some(d=>d.source===src && String(d.index)===String(selected[src]))
+            ? [[selected[src],"Unavailable · choose another source"]] : []),
           ...devices
             .filter((d) => d.source === src)
             .map((d) => [d.index, d.name]),
         ],
-        prefs[src],
+        selected[src],
       ),
     )
     .join("");
@@ -793,6 +813,9 @@ function bindBars() {
     };
   sourceState();
 }
+function speakerName(line) {
+  return line.name || (line.speaker && (current.speakerNames?.[line.speaker] || "Speaker "+line.speaker)) || labels[line.source];
+}
 function draw() {
   const s = current;
   answerControls(s);
@@ -810,7 +833,7 @@ function draw() {
         : "Next question · " + n + "/" + (s.count || 5);
   }
   $("lines").innerHTML =
-    s.lines.map((l) => entry(l.name || labels[l.source], l.text, l.source)).join("") +
+    s.lines.map((l) => entry(speakerName(l), l.text, l.source)).join("") +
       Object.values(partial)
         .filter(Boolean)
         .map((t) => entry("Listening", t, "partial"))
@@ -860,7 +883,7 @@ function room(s) {
       live
         ? `<div class="toolbar"><button id="mic" class="small">${icon("mic")} Microphone off</button>
       ${mock ? '<button id="next" class="small">Next question</button><button id="coach" class="small">Get feedback</button>' : `<button id="system" class="small">${icon("wave")} System audio off</button>${check("auto", "Auto-answer", s.auto)}`}
-      ${mock ? check("handsFree","Hands-free",false) : ""}
+      ${mock ? check("handsFree","Live voice · interrupt anytime",false) : ""}
       <button id="screen" class="small" title="Read text from the current screen for review before sending">${icon("screen")} Read screen</button>
       <button class="small" id="moveDisplay">Next display</button>
       <small>${prefs.cloud || prefs.cloudAnswers ? "NVIDIA · " : ""}${s.save ? "Saved locally" : "Temporary session"}</small></div>`
@@ -960,12 +983,17 @@ function room(s) {
     if(!row) return;
     const line=s.lines[Array.from($("lines").children).indexOf(row)];
     if(!line || line.source==="mock") return;
-    dialog("Identify speaker",'<label>Name for this line<input maxlength="48" id="lineName"></label><small>Leave empty to restore the source label.</small>',"Save",()=>{
-      line.name=$("lineName").value.trim();
+    dialog("Identify speaker",'<label>Name for this line<input maxlength="48" id="lineName"></label><small>Leave empty to restore the source label.</small>' +
+      (line.speaker ? check("renameGroup","Apply to all lines for Speaker "+line.speaker,false) : ''),"Save",()=>{
+      const name=$("lineName").value.trim();
+      if(line.speaker && $("renameGroup").checked){
+        (s.speakerNames ??= {})[line.speaker]=name;
+        for(const other of s.lines) if(other.speaker===line.speaker) delete other.name;
+      } else line.name=name;
       draw();
       persist();
     });
-    $("lineName").value=line.name || "";
+    $("lineName").value=line.name || s.speakerNames?.[line.speaker] || "";
   };
   $("lines").title="Click a transcript line to name its speaker";
   $("clear").onclick = () =>
@@ -976,6 +1004,7 @@ function room(s) {
       () => {
         clearTimeout(autoTimer);
         s.lines = [];
+        delete s.speakerNames;
         persist();
         draw();
       },
@@ -1063,8 +1092,16 @@ function room(s) {
   if (mock) {
     $("handsFree").onchange = () => {
       clearTimeout(autoTimer);
-      if ($("handsFree").checked)
-        notify("Use headphones and turn on your microphone. The next question starts after a two-second pause.");
+      if ($("handsFree").checked) {
+        if(!audio.mic) toggle("mic");
+        notify("Live voice uses your microphone. Use headphones to prevent echo.");
+        if(!busy && !speechSynthesis.speaking && s.lines.at(-1)?.source==="mock")
+          speakChunk(s.lines.at(-1).text);
+      } else {
+        speechSynthesis.cancel();
+        if(busy?.action==="mock") busy.muted=true;
+        if(audio.mic) toggle("mic");
+      }
     };
     $("next").onclick = () => {
       clearTimeout(autoTimer);
@@ -1097,6 +1134,8 @@ function toggle(source, device = prefs[source] || "") {
     type: "listen",
     language: prefs.cloud ? "en" : prefs.speechLanguage || "en",
     clean: !!prefs.clean,
+    speakers: source==="system" && !!prefs.speakers,
+    speakerStart: current.lines.reduce((n,l)=>Math.max(n,l.speaker || 0),0),
     cloud: !!prefs.cloud,
     source,
     ticket: audio[source],
@@ -1135,10 +1174,10 @@ function endSession() {
   if (Object.keys(audio).length) setTimeout(finish, 500);
   else finish();
 }
-function addLine(source, text, forced = false) {
+function addLine(source, text, forced = false, speaker = null) {
   if (!text.trim()) return;
   if (source==="system") clearTimeout(autoTimer);
-  current.lines.push({ source, text: text.trim() });
+  current.lines.push({ source, text: text.trim(), ...(speaker ? {speaker} : {}) });
   persist();
   draw();
   if (source === "mic" && $("handsFree")?.checked && !ending && !forced && audio.mic) {
@@ -1147,7 +1186,7 @@ function addLine(source, text, forced = false) {
     autoTimer = setTimeout(() => {
       if (current === session && !ending && audio.mic && $("handsFree")?.checked &&
           !busy && !modal.open && !partial.mic) $("next").click();
-    }, 2000);
+    }, 500);
   }
   if (
     source === "system" &&
@@ -1165,13 +1204,13 @@ function addLine(source, text, forced = false) {
         autoTimer = setTimeout(afterPause, Math.max(300, cooldown));
         return;
       }
-      request(current.mode === "Meeting" ? "meeting" : "answer");
+      request(current.mode === "Meeting" ? "meeting" : "answer", "", text);
     }, 1200);
   }
 }
 const transcript = () =>
-  current.lines.map((l) => (l.name || labels[l.source]) + ": " + l.text).join("\n");
-function request(action, question = "") {
+  current.lines.map((l) => (speakerName(l)) + ": " + l.text).join("\n");
+function request(action, question = "", heard = "") {
   if (busy || ending) return;
   if (!window.perch.localModel && !prefs.cloudAnswers)
     return notify("Choose NVIDIA or download Qwen in Settings first.");
@@ -1209,7 +1248,7 @@ function request(action, question = "") {
     smallModel: !!prefs.smallModel,
     id: busy.id,
     action,
-    question,
+    question: heard || question,
     language: s.language,
     instructions: [s.instructions,prefs.program && ("For coding tasks use "+prefs.program+" with fenced code, explain time and space complexity and include test cases. In mock questions ask for a solution without revealing it.")].filter(Boolean).join(" "),
     title: [s.title, s.company].filter(Boolean).join(" at "),
@@ -1224,8 +1263,38 @@ function request(action, question = "") {
     transcript: transcript() + "\n" + follow,
   });
 }
+function speakChunk(text) {
+  if(!text.trim()) return;
+  const utterance = new SpeechSynthesisUtterance(text.trim());
+  const lang = languages.find(([,name])=>name.toLowerCase()===current.language?.toLowerCase());
+  if(lang && lang[0]!=="auto") utterance.lang=lang[0];
+  utterance.onerror=e=>{
+    if(!["canceled","interrupted"].includes(e.error)) notify("Voice playback unavailable. Check Windows speech voices.");
+  };
+  speechSynthesis.speak(utterance);
+}
+function streamVoice(turn, flush=false) {
+  if(turn.action!=="mock" || turn.muted || !$("handsFree")?.checked) return;
+  const rest=turn.text.slice(turn.spoken || 0);
+  const boundary=rest.match(/^.*?[.!?,;:।](?:\s|$)/s);
+  const size=flush ? rest.length : boundary ? boundary[0].length :
+    rest.length>=38 ? rest.lastIndexOf(" ")+1 : 0;
+  if(!size) return;
+  speakChunk(rest.slice(0,size));
+  turn.spoken=(turn.spoken||0)+size;
+}
+function interruptVoice() {
+  clearTimeout(autoTimer);
+  speechSynthesis.cancel();
+  if(busy?.action==="mock") {
+    const spoken=busy.text.slice(0,busy.spoken||0).trim();
+    cancel();
+    if(spoken) addLine("mock",spoken+" …");
+  }
+}
 function cancel() {
   if (!busy) return;
+  if(busy.action==="mock") speechSynthesis.cancel();
   send({ type: "cancel" });
   busy = null;
   $("ask").textContent = current.ended ? "Ask" : "Answer";
@@ -1238,14 +1307,11 @@ function complete() {
   $("ask").textContent = current.ended ? "Ask" : "Answer";
   $("progress").textContent = "";
   if (a.text.trim()) {
+    if(a.action==="debrief" && $("handsFree")?.checked) $("handsFree").click();
     if (a.action === "mock") {
       addLine("mock", a.text);
-      if (prefs.voice || $("handsFree")?.checked) {
-        const utterance = new SpeechSynthesisUtterance(a.text);
-        const lang = languages.find(([,name]) => name.toLowerCase() === current.language?.toLowerCase());
-        if (lang) utterance.lang = lang[0];
-        speechSynthesis.speak(utterance);
-      }
+      if($("handsFree")?.checked) streamVoice(a,true);
+      else if(prefs.voice && !a.muted) speakChunk(a.text);
     } else {
       current.answers.push(a);
       persist();
@@ -1300,6 +1366,7 @@ window.perch.on((m) => {
     speechSynthesis.cancel();
     cancel();
     if ($("speechKey")) $("speechKey").value = "";
+    if ($("syncToken")) $("syncToken").value="";
     if ($("syncPass")) $("syncPass").value = "";
     if ($("updateToken")) $("updateToken").value = "";
     return;
@@ -1405,7 +1472,7 @@ window.perch.on((m) => {
   if (m.source && m.ticket === audio[m.source]) {
     const src = m.source,
       btn = $(src),
-      name = src === "mic" ? "Microphone" : "System audio";
+      name = src === "mic" ? "Microphone" : String(prefs.system).startsWith("app:") ? "App audio" : "System audio";
     if (m.type === "level") {
       btn.style.backgroundImage = "linear-gradient(90deg, #28b68a44 "+m.value+"%, transparent "+m.value+"%)";
     }
@@ -1417,20 +1484,26 @@ window.perch.on((m) => {
     }
     if (m.type === "partial") {
       if (src === "mic" && m.text && $("handsFree")?.checked) {
-        clearTimeout(autoTimer);
-        speechSynthesis.cancel();
+        interruptVoice();
       }
       if (src === "system" && m.text) clearTimeout(autoTimer);
       partial[src] = m.text;
       draw();
     }
     if (m.type === "final") {
+      if(src==="mic" && m.text.trim() && !m.forced && $("handsFree")?.checked) interruptVoice();
       delete partial[src];
-      addLine(src, polish(m.text,prefs), m.forced);
+      addLine(src, polish(m.text,prefs), m.forced, m.speaker);
       draw();
     }
     if (m.type === "stopped") {
-      if (src === "mic" && $("handsFree")) clearTimeout(autoTimer);
+      if (src === "mic" && $("handsFree")) {
+        clearTimeout(autoTimer);
+        if($("handsFree").checked){
+          $("handsFree").checked=false;
+          speechSynthesis.cancel();
+        }
+      }
       delete audio[src];
       sourceState();
       delete partial[src];
@@ -1449,6 +1522,8 @@ window.perch.on((m) => {
   }
   if (!busy || m.id !== busy.id) return;
   if (m.type === "fallback") {
+    if(busy.spoken) speechSynthesis.cancel();
+    busy.spoken=0;
     busy.text = "";
     $("stream")?.remove();
     notify("NVIDIA unavailable. Restarting with local Qwen.");
@@ -1456,6 +1531,7 @@ window.perch.on((m) => {
   }
   if (m.type === "token") {
     busy.text += m.text;
+    streamVoice(busy);
     $("progress").textContent = "Generating…";
     let output = $("stream");
     if (!output) {

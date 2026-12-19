@@ -98,6 +98,11 @@ def setup():
         with zipfile.ZipFile(archive) as z:
             z.extractall(root / "electron")
     restore_speech()
+    if not (root / "vosk-model-spk-0.4/final.ext.raw").exists():
+        archive = download("speaker.zip", "https://alphacephei.com/vosk/models/vosk-model-spk-0.4.zip",
+                           "A74D8F51144484813E16AF689BB0F916B7A111E2347F467C4933C1166097B5A7")
+        with zipfile.ZipFile(archive) as z:
+            z.extractall(root)
     download(
         "assistant.gguf",
         "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf",

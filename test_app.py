@@ -11,6 +11,24 @@ import engine
 
 
 class AppTests(unittest.TestCase):
+    def test_speaker_threshold_and_resume(self):
+        groups = engine.SpeakerGroups(3)
+        def speaker(vec, frames=150):
+            return groups.identify({"spk":vec,"spk_frames":frames})
+        self.assertIsNone(speaker([1,0],10))
+        self.assertIsNone(speaker([0,0]))
+        self.assertEqual(speaker([1,0]),4)
+        self.assertEqual(speaker([0,1]),5)
+        self.assertEqual(speaker([1,.04]),4)
+
+    def test_cancelled_followup_never_generates(self):
+        flag=threading.Event()
+        flag.set()
+        with patch.object(engine,"generate") as generate, patch.object(engine,"emit") as emit:
+            engine.after_generation(None,{"id":"old"},flag)
+            generate.assert_not_called()
+            emit.assert_called_once_with("done",id="old",cancelled=True)
+
     def test_bilingual(self):
         self.assertEqual(engine.best_text([{"text":"yes","result":[{"conf":0.4}]},{"text":"हाँ","result":[{"conf":0.99}]}]),"हाँ")
 

@@ -86,3 +86,37 @@ test("diagram uses only the explicit loopback model and rejects redirects",async
     await assert.rejects(describePreview(""));
   }finally{global.fetch=old;}
 });
+
+test("account sync protects data, rejects public stores, wrong passphrases and conflicts", async t=>{
+  const old=global.fetch;
+  t.after(()=>global.fetch=old);
+  const {syncAccount}=require("./services.cjs");
+  const repository="sample/clinic",token="github_pat_"+crypto.randomBytes(22).toString("hex");
+  const password=crypto.randomUUID();
+  const data={sessions:[],docs:[{id:crypto.randomUUID(),name:"confidential resume",text:"private"}],deleted:[]};
+  let content, isPrivate=true, conflict=false, writes=0;
+  global.fetch=async(url,o)=>{
+    assert.equal(o.redirect,"error");
+    assert.equal(o.headers.Authorization,"Bearer "+token);
+    if(url.endsWith(repository))return Response.json({private:isPrivate,full_name:repository,permissions:{push:true}});
+    assert.equal(url,"https://api.github.com/repos/sample/clinic/contents/perch-v1.sync");
+    if(!o.method)return content?Response.json({content,type:"file",encoding:"base64",sha:"one"}):new Response(null,{status:404});
+    const body=JSON.parse(o.body);
+    assert.equal(body.sha,content?"one":undefined);
+    if(conflict)return new Response(null,{status:409});
+    content=body.content;
+    writes++;
+    return Response.json({});
+  };
+  const input={repository,token,password,data};
+  await syncAccount(input);
+  assert.ok(!Buffer.from(content,"base64").includes("confidential resume"));
+  const empty={sessions:[],docs:[],deleted:[]};
+  assert.deepEqual(await syncAccount({...input,data:empty}),data);
+  await assert.rejects(syncAccount({...input,password:crypto.randomUUID()}));
+  conflict=true;
+  await assert.rejects(syncAccount(input));
+  conflict=false;isPrivate=false;
+  await assert.rejects(syncAccount(input));
+  assert.equal(writes,2);
+});

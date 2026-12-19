@@ -46,7 +46,7 @@ with tempfile.TemporaryDirectory(dir=tools) as tmp:
     (stage/"electron.exe").rename(exe)
     subprocess.run([edit,exe,"--set-icon",icon,"--set-version-string","ProductName","Perch","--set-version-string","FileDescription","Perch Desktop","--set-version-string","CompanyName","Perch","--set-version-string","OriginalFilename","Perch.exe","--set-file-version",version,"--set-product-version",version],check=True)
     app=stage/"resources/app"
-    for item in ["main.cjs","services.cjs","preload.cjs","bird.cjs","package.json","ocr.ps1","engine.py","ui"]:
+    for item in ["main.cjs","services.cjs","preload.cjs","bird.cjs","package.json","ocr.ps1","engine.py","app_audio.py","ui"]:
         copy(base/item,app/item)
     dest=app/".runtime"
     for item in rt.iterdir():
@@ -54,6 +54,7 @@ with tempfile.TemporaryDirectory(dir=tools) as tmp:
             continue
         if item.is_dir() and (item.name.endswith(".dist-info") or item.name in "certifi cffi charset_normalizer colorama diskcache idna jinja2 markupsafe numpy numpy.libs pyaudiowpatch pycparser pypdf requests soxr soxr.libs tqdm urllib3 vosk vosk-model-small-en-us-0.15 websockets".split()) or item.suffix==".pyd" or item.name in {"srt.py","typing_extensions.py"}:
             copy(item,dest/item.name)
+    copy(rt/"vosk-model-spk-0.4",dest/"vosk-model-spk-0.4")
     for tag in setup.LANGUAGE_PACKS:
         item = rt / ("vosk-model-small-" + tag)
         if not (item / "am/final.mdl").is_file():

@@ -5,7 +5,9 @@ Open Perch from Start or your desktop. Python and Electron are included. Web dow
 Start a session and enable microphone or system audio when you are ready.
 Choose Web (recommended), Lite or Offline. All install five speech languages.
 Web needs internet during setup. Lite and Offline bundle all speech packs.
-Click a transcript line to identify its speaker. Use public HTTPS links for context.
+Select an App entry under System audio for process-tree capture. Refresh after restarting the app.
+Enable speaker separation with consent. Click a line to rename a speaker group.
+Live voice in practice enables the microphone. Use headphones and interrupt at any time. Use public HTTPS links for context.
 Optional diagram descriptions require a separate local Ollama with gemma3:4b.
 Lite uses NVIDIA or an optional verified Qwen download. Offline includes Qwen.
 Saved sessions and Library items use Windows profile encryption. Exports are plain text.

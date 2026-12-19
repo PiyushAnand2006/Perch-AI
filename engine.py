@@ -15,6 +15,7 @@ from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parent / ".runtime"
 ANSWER_MODEL=Path(os.environ.get("PERCH_EXTRA_MODEL") or ROOT / "assistant.gguf")
+sys.path.insert(0, str(ROOT.parent))
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "cpu"))
 import numpy as np
@@ -22,6 +23,7 @@ import pyaudiowpatch as pa
 import requests
 import soxr
 import vosk
+from app_audio import applications, AppStream
 
 lock = threading.Lock()
 streams = {}
@@ -89,7 +91,7 @@ def devices():
                         "source": "system" if d["isLoopbackDevice"] else "mic",
                     }
                 )
-        emit("devices", rows=rows)
+        emit("devices", rows=rows+applications())
 
 
 def parakeet(pcm, key):
@@ -154,7 +156,37 @@ def best_text(results):
     return max(results,key=confidence).get("text","")
 
 
-def capture(source, device, ticket, stop, key="", language="en", clean=False):
+class SpeakerGroups:
+    """Online cosine clustering. Keep normalized centroids only for this stream."""
+    def __init__(self, start=0):
+        self.centers = []
+        self.start = start
+
+    def identify(self, result):
+        if result.get("spk_frames", 0) < 65 or not result.get("spk"):
+            return None
+        vector = np.asarray(result["spk"], dtype=np.float32)
+        norm = np.linalg.norm(vector)
+        if not np.isfinite(norm) or norm < 1e-6:
+            return None
+        vector /= norm
+        scores = [float(c @ vector) for c in self.centers]
+        if scores and max(scores) >= 0.55:
+            index = int(np.argmax(scores))
+            center = self.centers[index] * 3 + vector
+            self.centers[index] = center / np.linalg.norm(center)
+        elif len(self.centers)<16:
+            index = len(self.centers)
+            self.centers.append(vector)
+        else:
+            return None
+        return self.start + index + 1
+
+
+def capture(source, device, ticket, stop, key="", language="en", clean=False,
+            speakers=False, speaker_start=0):
+    app_only = source=="system" and str(device).startswith("app:")
+    groups = SpeakerGroups(speaker_start) if speakers and source=="system" else None
     device_failed = False
     def event(kind, **fields):
         emit(kind, source=source, ticket=ticket, **fields)
@@ -165,7 +197,7 @@ def capture(source, device, ticket, stop, key="", language="en", clean=False):
             item = utterances.get()
             if item is None:
                 break
-            clip, text, forced = item
+            clip, text, forced, speaker = item
             if available and clip and not stop.is_set():
                 try:
                     text = parakeet(clip, key) or text
@@ -175,17 +207,18 @@ def capture(source, device, ticket, stop, key="", language="en", clean=False):
                         "error",
                         message="NVIDIA transcription failed. Using local speech for this source. Check your key and network.",
                     )
-            event("final", text=text, forced=forced or stop.is_set())
+            event("final", text=text, forced=forced or stop.is_set(), speaker=speaker)
 
     utterances = queue.Queue(maxsize=4)
     cloud = None
     segment = bytearray()
 
-    def finish(text, forced=False):
+    def finish(result_pair, forced=False):
+        text, speaker = result_pair
         if not cloud:
-            event("final", text=text, forced=forced)
+            event("final", text=text, forced=forced, speaker=speaker)
         else:
-            utterances.put((bytes(segment) if text.strip() else None, text, forced))
+            utterances.put((bytes(segment) if text.strip() else None, text, forced, speaker))
             segment.clear()
 
     try:
@@ -195,7 +228,9 @@ def capture(source, device, ticket, stop, key="", language="en", clean=False):
         if language != "en" and key:
             raise ValueError("NVIDIA speech is English only. Choose local speech.")
         with pa.PyAudio() as audio:
-            if device != "":
+            if app_only:
+                info = dict(defaultSampleRate=44100,maxInputChannels=2,isLoopbackDevice=True)
+            elif device != "":
                 info = audio.get_device_info_by_index(int(device))
             elif source == "system":
                 info = audio.get_default_wasapi_loopback()
@@ -209,6 +244,9 @@ def capture(source, device, ticket, stop, key="", language="en", clean=False):
             )
             resampler = soxr.ResampleStream(rate, 16000, 1, dtype="float32")
             rec = vosk.KaldiRecognizer(selected, 16000)
+            if groups:
+                speaker_model = vosk.SpkModel(str(ROOT / "vosk-model-spk-0.4"))
+                rec.SetSpkModel(speaker_model)
             alternate = None
             if language=="auto":
                 alternate=vosk.KaldiRecognizer(speech_model("hi"),16000)
@@ -217,11 +255,12 @@ def capture(source, device, ticket, stop, key="", language="en", clean=False):
 
             def result(final=False):
                 first=json.loads(rec.FinalResult() if final else rec.Result())
+                speaker = groups.identify(first) if groups and first.get("text") else None
                 if alternate is None:
-                    return first["text"]
+                    return first["text"], speaker
                 second=json.loads(alternate.FinalResult())
                 alternate.Reset()
-                return best_text([first,second])
+                return best_text([first,second]), speaker
             if key:
                 cloud = threading.Thread(target=refine, daemon=True)
                 cloud.start()
@@ -238,7 +277,7 @@ def capture(source, device, ticket, stop, key="", language="en", clean=False):
                     return None, pa.paAbort
                 return None, pa.paContinue
 
-            with audio.open(
+            with (AppStream(device, receive) if app_only else audio.open(
                 format=pa.paInt16,
                 channels=channels,
                 rate=rate,
@@ -246,7 +285,7 @@ def capture(source, device, ticket, stop, key="", language="en", clean=False):
                 input_device_index=info["index"],
                 frames_per_buffer=rate // 10,
                 stream_callback=receive,
-            ) as stream:
+            )) as stream:
                 event("listening")
                 while not stop.is_set():
                     try:
@@ -295,7 +334,7 @@ def capture(source, device, ticket, stop, key="", language="en", clean=False):
                 finish(result(), True)
             finish(result(True), True)
     except Exception as exc:
-        device_failed = device != "" and model is not None and not stop.is_set()
+        device_failed = not app_only and device != "" and model is not None and not stop.is_set()
         event(
             "error",
             message=f"{source.title()} audio unavailable. Check the device and Windows permissions. {exc}",
@@ -419,6 +458,8 @@ def generate(data, stop):
             if token:
                 emit("token", id=key, text=token)
     except Exception as exc:
+        if stop.is_set():
+            return
         emit("error", id=key, message="NVIDIA request failed. Check your connection."
              if data.get("cloud") else f"Local AI failed: {exc}")
     finally:
@@ -483,6 +524,16 @@ def monitor():
         previous = active
 
 
+def after_generation(previous, data, flag):
+    # Keep the shared Qwen context single-threaded while the microphone stays live.
+    if previous:
+        previous.join()
+    if flag.is_set():
+        emit("done", id=data["id"], cancelled=True)
+    else:
+        generate(data, flag)
+
+
 def run():
     global model, generation, detect
     sys.stdin.reconfigure(encoding="utf8")
@@ -522,6 +573,8 @@ def run():
                         data.get("key", ""),
                         data.get("language", "en"),
                         data.get("clean", False),
+                        data.get("speakers", False),
+                        int(data.get("speakerStart", 0)),
                     ),
                     daemon=True,
                 ).start()
@@ -529,19 +582,12 @@ def run():
                 if data["source"] in streams:
                     streams[data["source"]].set()
             elif kind == "generate":
-                if generation and generation[0].is_alive():
-                    generation[0].join(timeout=0.3)
-                    if generation[0].is_alive():
-                        emit(
-                            "error",
-                            id=data["id"],
-                            message="Previous request is still stopping. Retry in a moment.",
-                        )
-                        emit("done", id=data["id"], cancelled=True)
-                        continue
+                previous = generation[0] if generation else None
+                if previous and previous.is_alive():
+                    generation[1].set()
                 flag = threading.Event()
                 thread = threading.Thread(
-                    target=generate, args=(data, flag), daemon=True
+                    target=after_generation, args=(previous, data, flag), daemon=True
                 )
                 generation = (thread, flag)
                 thread.start()

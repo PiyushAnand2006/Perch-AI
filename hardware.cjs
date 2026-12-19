@@ -199,7 +199,7 @@ app.once("browser-window-created", (_, win) => {
         throw Error("System speech missing");
       await wait("current.answers.length>0", 45000);
       const result = await run(
-        "({correct:/paris/i.test(current.answers[0].text),answers:current.answers.length, saved:localStorage.sessions!=null, ...metrics})",
+        "({correct:/paris/i.test(current.answers[0].text),recognizedQuestion:current.lines.some(l=>l.source==='system' && /capital of france/i.test(l.text)),answers:current.answers.length, saved:localStorage.sessions!=null, ...metrics})",
       );
       console.log(
         "Result",

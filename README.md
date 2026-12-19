@@ -2,7 +2,7 @@
 
 **Live transcription, meeting notes and interview practice for Windows x64.** Follow both sides of a conversation, ask questions about the transcript and review your session afterward. All three installers support local transcription.
 
-**[Download Web Setup for Windows x64 · recommended](https://github.com/PiyushAnand2006/Perch-AI/releases/download/v1.2.0/Perch-Web-Setup-1.2.0-x64.exe)** · [All installers and checksums](https://github.com/PiyushAnand2006/Perch-AI/releases/tag/v1.2.0)
+**[Download Web Setup for Windows x64 · recommended](https://github.com/PiyushAnand2006/Perch-AI/releases/download/v1.3.0/Perch-Web-Setup-1.3.0-x64.exe)** · [All installers and checksums](https://github.com/PiyushAnand2006/Perch-AI/releases/tag/v1.3.0)
 
 Web installs Lite and fetches the speech packs during setup. Choose Offline if the first session needs to work without a connection or API key.
 
@@ -10,23 +10,43 @@ Web installs Lite and fetches the speech packs during setup. Choose Offline if t
 
 ![Perch Sessions dashboard with New session, Mock interview and a sample saved interview](docs/screenshots/home.png)
 
+## New in 1.3.0
+
+### Capture a single app
+
+Open the meeting app before going to **Settings → System audio**. Choose its **App** entry and verify the window title and process ID. Use **Refresh apps and devices** if it opened after Settings. Save and enable the system source in a session. **Test audio** lets you check the choice before saving.
+
+Windows process loopback needs build 20348 or newer. It follows the selected process and its children. Other tabs in that browser may be audible, and audio hosted in an unrelated process can be missing. Use a dedicated browser instance when isolation matters. If the process exits, capture stops. Refresh and select the restarted app. Perch checks process creation time and never silently switches from app capture to full desktop capture.
+
+### Identify speakers
+
+With participant permission, enable **Separate other speakers locally**. Windows playback audio is grouped by voice using the Vosk speaker model. Longer utterances receive labels such as **Speaker 1**. Click a line to change its name, then select **Apply to all lines** to label future matches as well. The microphone stays labeled **You**.
+
+Voice vectors stay in memory during that capture only. Reconnecting starts new groups. Saved transcripts may contain speaker labels and names. Short phrases can be unlabeled. Similar voices, overlap, noise and mid-sentence changes can produce mistakes. Verify attribution before sharing notes. This feature does not authenticate a person's identity.
+
+### Sync through a GitHub account
+
+Create a separate private repository initialized with a README. In **Settings → Encrypted folder sync**, choose a strong shared passphrase of at least 12 characters. Expand **Sync with a private GitHub account**, enter the owner/repository and a fine-grained token limited to that repository with Contents read/write access. Use **Merge and upload** on each PC with the same passphrase. The access token is used for that sync only. The update token is separate.
+
+Perch stores one encrypted file, `perch-v1.sync`, on the default branch. GitHub retains commit history and metadata. A sync merges saved sessions and documents and propagates deletions. Retry after a concurrent edit. Keep a backup and use folder sync for collections over 1 MB. No hosted Perch account is required.
+
 ## Download and install
 
 | Windows x64 installer | Size | Speech recognition | Answers, notes and coaching |
 | --- | ---: | --- | --- |
-| [**Web setup**](https://github.com/PiyushAnand2006/Perch-AI/releases/download/v1.2.0/Perch-Web-Setup-1.2.0-x64.exe) | 142 MB | Downloads five packs at setup | NVIDIA or optional Qwen download |
-| [Lite setup](https://github.com/PiyushAnand2006/Perch-AI/releases/download/v1.2.0/Perch-Lite-Setup-1.2.0-x64.exe) | 328 MB | Local or NVIDIA | NVIDIA or optional Qwen download |
-| [Offline setup](https://github.com/PiyushAnand2006/Perch-AI/releases/download/v1.2.0/Perch-Offline-Setup-1.2.0-x64.exe) | 1.45 GB | Local or NVIDIA | Bundled Qwen2.5 1.5B or NVIDIA |
+| [**Web setup**](https://github.com/PiyushAnand2006/Perch-AI/releases/download/v1.3.0/Perch-Web-Setup-1.3.0-x64.exe) | 156 MB | Downloads five packs at setup | NVIDIA or optional Qwen download |
+| [Lite setup](https://github.com/PiyushAnand2006/Perch-AI/releases/download/v1.3.0/Perch-Lite-Setup-1.3.0-x64.exe) | 341 MB | Local or NVIDIA | NVIDIA or optional Qwen download |
+| [Offline setup](https://github.com/PiyushAnand2006/Perch-AI/releases/download/v1.3.0/Perch-Offline-Setup-1.3.0-x64.exe) | 1.46 GB | Local or NVIDIA | Bundled Qwen2.5 1.5B or NVIDIA |
 
 Web downloads another 214 MB (204 MiB) from Alpha Cephei and checks all five ZIPs before installation. The smaller EXE saves space on the initial download. Web and Lite have the same installed footprint and update channel. Lite bundles the speech packs. Offline bundles speech and Qwen. Allow 3 GB free. See the [Web installation guide](docs/web-installer.md) for cached setup.
 
-1. Sign in to GitHub with access to the private repository. Open the [v1.2.0 release](https://github.com/PiyushAnand2006/Perch-AI/releases/tag/v1.2.0) and download **one** installer and its matching `.sha256` file.
+1. Sign in to GitHub with access to the private repository. Open the [v1.3.0 release](https://github.com/PiyushAnand2006/Perch-AI/releases/tag/v1.3.0) and download **one** installer and its matching `.sha256` file.
 2. Open PowerShell in the download folder. Change `Web` to `Lite` or `Offline` below if needed.
 3. **Stop if the hashes differ.** The installers are unsigned. A matching hash checks file integrity but cannot establish publisher identity. Run the installer only if you trust its source.
 4. Open Perch from Start and choose the engines in **Settings**.
 
 ```powershell
-$file = 'Perch-Web-Setup-1.2.0-x64.exe'
+$file = 'Perch-Web-Setup-1.3.0-x64.exe'
 $expected = ((Get-Content "$file.sha256" -Raw).Trim() -split '\s+')[0]
 if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $expected) {
     throw 'Checksum mismatch. Do not run this installer.'
@@ -34,11 +54,11 @@ if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $expected) {
 'Checksum matches'
 ```
 
-### What's new in 1.2.0
+### Settings and review tools
 
 - **Audio** — Test both devices in Settings. Try experimental English/Hindi recognition, noise reduction and echo control. Add vocabulary corrections one per line, such as `post grass=Postgres`. Enable simple punctuation or limit auto-answer to likely questions.
 - **Workspace** — Choose light, dark or system appearance, set panel width and select Ctrl+Enter, Ctrl+J or Ctrl+K for global answers. Set reusable instructions and a coding language for practice.
-- **Review** — Click a finalized transcript line to name its speaker. Clear the name to restore the source label. These are manual labels. Use **Report** in a finished session to print or save to PDF.
+- **Review** — Click a finalized transcript line to name its speaker. Clear the name to restore the source label. Enable local speaker separation to group voices automatically. Use **Report** in a finished session to print or save to PDF.
 - **Storage** — Completed sessions can expire after 30 or 90 days at startup. Sync propagates deletions. Export important sessions first.
 
 ### Choose speech and answer engines
@@ -98,10 +118,10 @@ Get permission to transcribe and use AI. Follow the meeting or assessment rules.
 
 1. Choose **Mock interview** and select mixed, technical, behavioral or coding questions. Set a length of 3–12 questions and add relevant context.
 2. Answer by text or microphone. Choose **Get feedback** for a score and suggestions, then **Next question** to continue.
-3. For spoken practice, use headphones, enable the microphone and turn on **Hands-free**. Finalized speech followed by a two-second pause advances the interview. Speaking can interrupt a question. Switch to manual turns if you need longer pauses.
-4. Use **Debrief** for an overall review. Hands-free mode requests it on the final turn. Treat scores as practice feedback.
+3. Put on headphones and choose **Live voice · interrupt anytime** to open the microphone. Windows reads the question while listening. Recognized speech stops playback and interrupts an unfinished question. After speech recognition finalizes your reply, Perch waits about half a second before requesting the next question. Model latency adds to this delay. Disable live voice to stop the microphone and use manual controls.
+4. Use **Debrief** for an overall review. Live voice requests it after the final answer. Treat scores as practice feedback.
 
-Practice is turn-based. Windows voice availability varies by language.
+Voice practice uses the installed Windows voices. Use headphones to prevent the interviewer's voice from feeding back into the microphone.
 
 ### Review and export
 
@@ -180,7 +200,7 @@ Quit Perch before updating. To switch editions, uninstall the current edition th
 
 ## Current limits
 
-System audio captures the selected Windows playback endpoint. To isolate a meeting, route its app to a separate playback device in Windows Volume Mixer and select the same device in Perch. Perch does not isolate processes or recognize individual voices automatically. Practice is turn-based. Sync uses a folder you control. There is no hosted Perch account or unattended installation of updates.
+The live voice pipeline combines streaming text generation, Windows speech synthesis and continuous recognition. Interruptions depend on recognized speech and may lag. It does not reproduce a third-party hosted speech-to-speech model. Updates require manual installation. Local builds are unsigned.
 
 ## Development
 
@@ -213,10 +233,14 @@ Run after setup. Service tests need Node.js. Smoke tests replace session data in
 
 ```powershell
 python test_app.py
+python test_voice.py
 node --test test_services.cjs
+.\.runtime\electron\electron.exe voice_smoke.cjs
 .\.runtime\electron\electron.exe smoke.cjs --layout
 .\.runtime\electron\electron.exe smoke.cjs
 ```
+
+The Windows voice integration test plays two tones and synthesized speech. It requires the David and Zira OneCore voices. The voice smoke test opens the microphone and injects transcript events during playback. Run audio tests sequentially in a quiet room.
 
 Python tests cover speech, document handling and engine behavior. Service tests cover sync and download integrity. The layout test uses a sample response. The full smoke test exercises local generation. Simulated provider responses cannot verify a live API key.
 
@@ -237,4 +261,4 @@ python verify_setup.py Lite
 python verify_setup.py Offline
 ```
 
-Installers and checksums appear under `release/1.2.0`. Verification installs temporary copies under `release` without registering shortcuts. Run each test copy's `Uninstall.exe` after checking it. Keep runtime files, credentials, profiles and personal exports out of commits.
+Installers and checksums appear under `release/<version>`. Verification installs temporary copies under `release` without registering shortcuts. Run each test copy's `Uninstall.exe` after checking it. Keep runtime files, credentials, profiles and personal exports out of commits.
