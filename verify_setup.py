@@ -2,7 +2,8 @@
 from pathlib import Path
 import hashlib, json, os, subprocess, sys
 
-release = Path(__file__).resolve().parent / "release"
+base = Path(__file__).resolve().parent
+release = base / "release" / json.loads((base/"package.json").read_text())["version"]
 edition = sys.argv[1]
 assert edition in ("Offline", "Lite")
 installer = next(release.glob(f"Perch-{edition}-Setup-*-x64.exe"))
@@ -15,11 +16,15 @@ root = folder / "resources/app"
 runtime = root / ".runtime"
 assert (folder / "Perch.exe").is_file() and (folder / "Uninstall.exe").is_file()
 assert (root / "ui/bird.html").is_file()
+for item in ["main.cjs","services.cjs","preload.cjs","bird.cjs","engine.py","package.json","ocr.ps1",*[p.relative_to(base) for p in (base/"ui").glob("*") if p.is_file()]]:
+    assert (root/item).read_bytes() == (base/item).read_bytes(), item
 assert (runtime / "assistant.gguf").exists() == (edition == "Offline")
 assert not any(p.name in {"parakeet.key","paraheet-reference","obs",".test-profile","evidence"} for p in folder.rglob("*"))
 print("Installed",edition,flush=True)
 env = dict(os.environ, PATH=os.environ["SystemRoot"]+r"\System32")
 engine = runtime / "python/python.exe"
+subprocess.run([engine,"-B","-c","import sys; sys.path.insert(0,'.'); import engine as e; e.vosk.SetLogLevel(-1); [e.vosk.KaldiRecognizer(e.speech_model(lang),16000) for lang in ('hi','es','de','fr')]"],cwd=root,env=env,check=True,timeout=120)
+print("Additional speech models loaded",flush=True)
 query = {"type":"generate","id":"test","action":"answer","title":"Geography","context":"","transcript":"What is the capital of France?","question":"Reply in one word."}
 commands = [{"type":"devices"}]
 if edition=="Offline":

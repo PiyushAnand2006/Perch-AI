@@ -7,6 +7,12 @@ import zipfile
 from pathlib import Path
 
 root = Path(__file__).resolve().parent / ".runtime"
+LANGUAGE_PACKS = {
+    "hi-0.22":"7C50A10866889F0AC21D912C20537A055A597ED09FC1D3E5BCD798F9F0017E48",
+    "es-0.42":"09B239888F633EF2F0B4E09736E3D9936ACFD810BC65D53FAD45261762C6511F",
+    "fr-0.22":"CABF6180E177EB9B3A9A9D43A437BD5E549F3A7D09525E5D69A3FED787BE12AD",
+    "de-0.15":"B7E53C90B1F0A38456F4CD62B366ECD58803CD97CD42B06438E2C131713D5E43",
+}
 
 
 def download(name, url, digest):
@@ -82,6 +88,12 @@ def setup():
         )
         with zipfile.ZipFile(archive) as z:
             z.extractall(root)
+    for tag, digest in LANGUAGE_PACKS.items():
+        name = "vosk-model-small-" + tag
+        if not (root / name / "am/final.mdl").exists():
+            archive = download(name + ".zip", f"https://alphacephei.com/vosk/models/{name}.zip", digest)
+            with zipfile.ZipFile(archive) as z:
+                z.extractall(root)
     download(
         "assistant.gguf",
         "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf",

@@ -21,9 +21,9 @@ VIAddVersionKey "LegalCopyright" "Perch"
 !define MUI_ICON ".runtime\packaging\Perch.ico"
 !define MUI_UNICON ".runtime\packaging\Perch.ico"
 !ifdef LITE
-!define MUI_WELCOMEPAGE_TEXT "Local English transcription is included. AI answers require internet access and your NVIDIA API key. Select NVIDIA under AI answers in Settings to enable them.$\r$\n$\r$\nQuit Perch before installing."
+!define MUI_WELCOMEPAGE_TEXT "Five local speech languages are included. AI answers require internet access and your NVIDIA API key. Select NVIDIA under AI answers in Settings to enable them.$\r$\n$\r$\nQuit Perch before installing."
 !else
-!define MUI_WELCOMEPAGE_TEXT "Includes local English transcription and the Qwen answer model. NVIDIA is optional. Allow 2 GB free.$\r$\n$\r$\nQuit Perch before installing."
+!define MUI_WELCOMEPAGE_TEXT "Includes five local speech languages and the Qwen answer model. NVIDIA is optional. Allow 3 GB free.$\r$\n$\r$\nQuit Perch before installing."
 !endif
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES

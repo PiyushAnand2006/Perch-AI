@@ -39,6 +39,7 @@ app.once("browser-window-created", (_, win) => {
         console.warn("Screenshot unavailable", name);
       };
       await screenshot("home");
+      await run("prefs.cloud=false; prefs.cloudAnswers=false; prefs.callKeys=false; prefs.speechLanguage='en'");
       await run(
         "localStorage.clear(); historyRows=[];docs=[];prefs.voice=false;go('Library');$('paste').click();$('name').value='Sample';$('text').value='I build tools for analysts.';modal.querySelector('form').requestSubmit();go();$('start').click();$('title').value='Data scientist';$('doc0').checked=true;$('auto').checked=true;modal.querySelector('form').requestSubmit();$('line').value='What is a primary key?';$('lineForm').requestSubmit()",
       );
@@ -62,6 +63,13 @@ app.once("browser-window-created", (_, win) => {
       if (Math.abs(win.getBounds().width - 748) > 2)
         throw Error("Coach size incorrect");
       await screenshot("coach");
+      if (process.argv.includes("--layout")) {
+        wc.send("event",{type:"ocr",id:await run("current.id"),text:"Review sample",preview:""});
+        await wait("modal.open && $('screenText').value==='Review sample'");
+        await run("$('screenText').value='Edited text'; modal.querySelector('form').requestSubmit();true");
+        await wait("!modal.open && $('question').value==='Edited text'");
+        await run("$('question').value=''; $('question').focus()");
+      }
       if (await run("getComputedStyle(document.documentElement).backgroundColor !== 'rgba(0, 0, 0, 0)'"))
         throw Error("Opaque background behind the coach");
       if (process.argv.includes("--layout"))
@@ -141,6 +149,18 @@ app.once("browser-window-created", (_, win) => {
           function currentlyActive(){return $('rows').textContent.includes('Active calls')}
           document.querySelector('[data-details]').click()
           $('company').value='Acme'
+          $('noDocs').click()
+          if($('doc0').checked)throw Error('Clear references failed')
+          $('allDocs').click()
+          if(!$('doc0').checked)throw Error('Select all failed')
+          $('resume').selectedIndex=1
+          $('language').value='Spanish'
+          $('tone').value='Formal'
+          $('format').value='Paragraph'
+          $('format').onchange()
+          $('fillers').checked=true
+          $('star').checked=true
+          $('instructions').value='Keep it brief'
           modal.querySelector('form').requestSubmit()
           $('search').value='acme';list()
           document.querySelector('[data-session]').click()
@@ -152,10 +172,23 @@ app.once("browser-window-created", (_, win) => {
           if(!modal.innerText.includes('Acme'))throw Error('Missing company')
           modal.querySelector('form').requestSubmit()
           if(!current.ended)throw Error('Review failed')
+          if(current.resume!==docs[0].id || current.language!=='Spanish' || !current.star || !current.fillers || current.instructions!=='Keep it brief')throw Error('Setup fields lost')
+          current.answers.push({action:'notes',text:'**Notes** <img src=x>'});draw()
+          if(!$('answers').querySelector('strong')||$('answers').querySelector('img'))throw Error('Unsafe notes')
+          $('previousAnswer').click()
+          if($('answers').textContent.includes('Notes')||!$('answers').textContent.includes('primary key'))throw Error('Back failed')
+          $('nextAnswer').click()
+          if(!$('answers').textContent.includes('Notes'))throw Error('Forward failed')
+          $('reviewFeedback').click()
+          $('comment').value='Helpful';$('flag0').checked=true;modal.querySelector('form').requestSubmit()
+          const saved=JSON.parse(localStorage.sessions)[0]
+          if(saved.feedback.comment!=='Helpful'||!saved.answers[0].flagged)throw Error('Feedback missing')
+          $('clearAnswers').click();modal.querySelector('form').requestSubmit()
+          if(current.answers.length||current.lines.length!==1)throw Error('Answer clear affected transcript')
           true
         `);
         console.log(
-          "Active call edits, company search, past calls and review passed",
+          "Call editing, search, review, answer preferences, history, notes, clear and feedback passed",
         );
         return app.quit();
       }
@@ -172,15 +205,20 @@ app.once("browser-window-created", (_, win) => {
       );
       await wait("current.lines.some(l=>l.source==='mock')");
       console.log(await run("current.lines[0].text"));
+      await run("speechSynthesis.cancel(); $('handsFree').checked=true; audio.mic='sample'; addLine('mic','I built an internal dashboard and reduced reporting time by a day.');true");
+      await wait("current.lines.filter(l=>l.source==='mock').length===2");
+      await run("delete audio.mic; $('handsFree').checked=false; speechSynthesis.cancel()");
+      console.log("Hands-free next question passed with simulated microphone text");
       await run(
         "$('exit').click();$('exit').click();$('start').click();$('save').checked=false;$('title').value='Temporary';modal.querySelector('form').requestSubmit();$('exit').click();if(JSON.parse(localStorage.sessions).length!==2)throw Error('temporary session stored');$('exit').click();modal.querySelector('form').requestSubmit();go('Settings');if(!$('mic'))throw Error('device fields')",
       );
       const fake =
         "nvapi-" + require("node:crypto").randomBytes(16).toString("hex");
       await run(
-        `$('speechKey').value='${fake}';$('provider').value='nvidia';$('body').querySelector('form').requestSubmit()`,
+        `$('speechKey').value='${fake}';$('provider').value='local';$('speechLanguage').value='hi';$('answerProvider').value='small';$('body').querySelector('form').requestSubmit()`,
       );
-      await wait("prefs.cloud && !$('speechKey').value");
+      await wait("!prefs.cloud && prefs.cloudAnswers && prefs.smallModel && prefs.speechLanguage==='hi' && !$('speechKey').value");
+      await wait("$('version').textContent.includes('Perch') && !!$('syncNow')");
       const file = path.join(app.getPath("userData"), "parakeet.key");
       if (
         fs.readFileSync(file).includes(fake) ||
@@ -190,7 +228,7 @@ app.once("browser-window-created", (_, win) => {
       if (!(await run("window.perch.key('status')")).saved)
         throw Error("Key decryption failed");
       await run("$('forgetKey').click()");
-      await wait("!prefs.cloud");
+      await wait("!prefs.cloud && !prefs.cloudAnswers");
       if (fs.existsSync(file)) throw Error("Key removal failed");
       win.close();
       await new Promise((r) => setTimeout(r, 350));
@@ -202,8 +240,7 @@ app.once("browser-window-created", (_, win) => {
       app.quit();
     } catch (e) {
       console.error(e);
-      process.exitCode = 1;
-      app.quit();
+      app.exit(1);
     }
   });
 });

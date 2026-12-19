@@ -342,6 +342,9 @@ label.check {
 .box {
   max-width: 760px;
 }
+.services { margin-top: 18px; }
+.services p { overflow-wrap: anywhere; }
+#localPreview { width: 100%; max-height: 190px; object-fit: contain; background: #181923; border-radius: 8px; }
 #notice {
   position: fixed;
   bottom: 22px;
@@ -405,6 +408,11 @@ body.call main {
   scrollbar-width: thin;
   overflow-wrap: anywhere;
 }
+.answerTools { display: flex; gap: 4px; flex-wrap: wrap; }
+.answerTools button.small { padding: 4px 7px; }
+.entry pre { white-space: pre-wrap; background: #141623; color: #eeeaff; padding: 10px; border-radius: 8px; }
+.entry code { background: #9084ce29; border-radius: 4px; padding: 0 3px; }
+.compact:has(#floatBars) dialog { color: #23243a; }
 .entry {
   margin-bottom: 15px;
   white-space: pre-wrap;

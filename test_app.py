@@ -11,6 +11,27 @@ import engine
 
 
 class AppTests(unittest.TestCase):
+    def test_language_packs(self):
+        for language in ("hi","es","fr","de"):
+            recognizer = engine.vosk.KaldiRecognizer(engine.speech_model(language),16000)
+            recognizer.AcceptWaveform(bytes(32000))
+            self.assertEqual(engine.json.loads(recognizer.FinalResult())["text"],"")
+
+    def test_missing_selected_device(self):
+        with patch.object(engine, "model", object()), patch.object(engine.pa, "PyAudio") as audio, patch.object(engine, "emit") as emit:
+            audio.return_value.__enter__.return_value.get_device_info_by_index.side_effect = OSError("unplugged")
+            engine.capture("mic", "9", "test", threading.Event())
+            self.assertTrue(emit.call_args.kwargs["deviceFailed"])
+            audio.return_value.__enter__.return_value.get_default_input_device_info.assert_not_called()
+
+    def test_answer_preferences(self):
+        system, user = engine.messages(dict(action="answer", title="Test", context="Resume",
+            style="Formal. Bullet points", instructions="Use examples", language="Spanish",
+            transcript="Hello", question="How?"))
+        for part in ("Formal", "Bullet points", "Spanish", "Use examples"):
+            self.assertIn(part, system["content"])
+        self.assertIn("Resume", user["content"])
+
     @patch.object(engine, "emit")
     @patch.object(engine.requests, "post")
     def test_cloud_answers(self, post, emit):
@@ -24,6 +45,10 @@ class AppTests(unittest.TestCase):
         self.assertFalse(req["allow_redirects"])
         self.assertNotIn("files", req)
         self.assertNotIn(data["key"], str(req["json"]))
+        self.assertEqual(req["json"]["model"],"google/gemma-3-12b-it")
+        data["smallModel"] = True
+        engine.generate(data, threading.Event())
+        self.assertEqual(post.call_args.kwargs["json"]["model"],"google/gemma-3-4b-it")
         emit.assert_any_call("token", id="t", text="Paris")
         response.status_code = 401
         engine.generate(data, threading.Event())

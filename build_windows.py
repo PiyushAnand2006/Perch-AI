@@ -10,9 +10,9 @@ rt = base / ".runtime"
 tools = rt / "packaging"
 tools.mkdir(exist_ok=True)
 setup.root = tools
-release = base / "release"
-release.mkdir(exist_ok=True)
 version = json.loads((base/"package.json").read_text())["version"]
+release = base / "release" / version
+release.mkdir(parents=True, exist_ok=True)
 lite = "--lite" in sys.argv
 name = f"Perch-{'Lite' if lite else 'Offline'}-Setup-{version}-x64.exe"
 archive = download("nsis.7z","https://github.com/electron-userland/electron-builder-binaries/releases/download/nsis-3.0.4.1/nsis-3.0.4.1.7z","9877DF902530F96357D13A7A31AE2B9DF67F48B11FFC9A1700A7C961574EC5FA")
@@ -45,7 +45,7 @@ with tempfile.TemporaryDirectory(dir=tools) as tmp:
     (stage/"electron.exe").rename(exe)
     subprocess.run([edit,exe,"--set-icon",icon,"--set-version-string","ProductName","Perch","--set-version-string","FileDescription","Perch Desktop","--set-version-string","CompanyName","Perch","--set-version-string","OriginalFilename","Perch.exe","--set-file-version",version,"--set-product-version",version],check=True)
     app=stage/"resources/app"
-    for item in ["main.cjs","preload.cjs","bird.cjs","package.json","ocr.ps1","engine.py","ui"]:
+    for item in ["main.cjs","services.cjs","preload.cjs","bird.cjs","package.json","ocr.ps1","engine.py","ui"]:
         copy(base/item,app/item)
     dest=app/".runtime"
     for item in rt.iterdir():
@@ -53,6 +53,11 @@ with tempfile.TemporaryDirectory(dir=tools) as tmp:
             continue
         if item.is_dir() and (item.name.endswith(".dist-info") or item.name in "certifi cffi charset_normalizer colorama diskcache idna jinja2 markupsafe numpy numpy.libs pyaudiowpatch pycparser pypdf requests soxr soxr.libs tqdm urllib3 vosk vosk-model-small-en-us-0.15 websockets".split()) or item.suffix==".pyd" or item.name in {"srt.py","typing_extensions.py"}:
             copy(item,dest/item.name)
+    for tag in setup.LANGUAGE_PACKS:
+        item = rt / ("vosk-model-small-" + tag)
+        if not (item / "am/final.mdl").is_file():
+            raise RuntimeError("Run setup.py to restore " + item.name)
+        copy(item,dest/item.name)
     if not lite:
         for item in (rt/"cpu").glob("llama_cpp*"):
             copy(item,dest/"cpu"/item.name)
@@ -69,7 +74,7 @@ with tempfile.TemporaryDirectory(dir=tools) as tmp:
     files=[p.relative_to(stage) for p in stage.rglob("*") if p.is_file()]
     if not lite:
         files.append(Path("resources/app/.runtime/assistant.gguf"))
-    dirs=sorted({parent for f in files for parent in f.parents if parent!=Path(".")}, key=lambda p:len(p.parts),reverse=True)
+    dirs=sorted((p.relative_to(stage) for p in stage.rglob("*") if p.is_dir()), key=lambda p:len(p.parts),reverse=True)
     manifest=Path(tmp)/"remove.nsh"
     manifest.write_text("".join(f'Delete "$INSTDIR\\{p}"\n' for p in files)+"".join(f'RMDir "$INSTDIR\\{p}"\n' for p in dirs),encoding="utf-8-sig")
     print("Compiling",len(files),"files",flush=True)

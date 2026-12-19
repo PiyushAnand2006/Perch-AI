@@ -13,12 +13,23 @@ The **Start Perch.cmd** development launcher uses Python 3.12 from PATH. Perch i
 5. **Read screen** uses Windows OCR on the screen containing the pointer, including visible app windows. Review the extracted text before asking. It does not analyze diagrams. Live sessions open in an always-on-top overlay. **Overlay** switches between this layout and the regular window. **Opacity** changes appearance only. Perch asks Windows to exclude the app window from supported screen captures in both layouts. Verify the actual sharing preview before relying on this. Other capture paths, separate system dialogs and notifications may be visible.
 6. **End session** opens review. Generate notes, ask follow-ups, or export a text copy. Temporary sessions disappear when closed. Search the dashboard by role or company. Under **Active calls**, edit setup without losing the transcript or resume with audio off. Under **Past calls**, open a saved review.
 
+## Version 1.1.0
+
+Both editions bundle five local speech models. Choose one language in Settings before entering the call. NVIDIA speech remains English only.
+
+- Choose a résumé from Library, select additional documents, and import a job description or agenda from a text-based PDF, DOCX, Markdown or text file. Review the 3,000-character context before starting.
+- Answer length, tone, format, language, STAR and paragraph filler preferences carry over to new sessions. Instructions, résumé selection and reference documents stay session-specific. Answer language is independent of speech language.
+- Choose NVIDIA Gemma 3 12B or 4B for text responses in Settings. These choices require a compatible NVIDIA account. For local answers use Qwen in the Offline edition.
+- Use the arrows to review suggestions, the count to switch between all and one, and Copy to copy the selected or most recent answer. Clear in this toolbar removes answers and notes after confirmation. It leaves spoken lines intact. Feedback in a completed session records a rating, reason, comment and starred answers locally, including them in exports.
+- A failed selected audio device can be retried once using the Windows default after confirmation. Click Next display to move the overlay. Perch remembers opacity and text size.
+- Global shortcuts are optional in Settings. While enabled in a visible pinned call, Ctrl+Shift+Space opens chat, Ctrl+Enter answers, Ctrl+Shift+Enter and Ctrl+Alt+Enter read screen text locally, and Ctrl+H hides. Ctrl+Left/Right browses answers, Ctrl+Up/Down scrolls, Ctrl+Backspace confirms clearing answers, and Ctrl+Shift+Backspace confirms clearing the transcript. These combinations can override other apps. Ctrl+Shift+H still restores Perch.
+
 ## Floating button and overlay
 
 Perch uses Windows tool windows with no taskbar button or notification area icon. It remains listed in Task Manager. Click **−** on the dashboard or **Perch** on the floating toolbar to minimize to a draggable bird at the top of the screen. Click the bird to restore the same session. A red dot indicates active audio. Right-click the bird for **Stop audio**, **Hide icon** or **Quit Perch**. The context menu may appear in screenshots.
 
 - **Close** minimizes to the bird, stops audio and cancels generation. It leaves the current session in memory.
-- **Ctrl+Shift+Space** or **Ctrl+Shift+H** hides the window or bird completely without stopping live audio. Use the shortcut again or launch **Start Perch.cmd** to restore the window.
+- **Ctrl+Shift+H** hides the window or bird completely without stopping live audio. Use the shortcut again or launch **Start Perch.cmd** to restore the window. Ctrl+Shift+Space also toggles visibility unless the global call keys are active.
 - **Ctrl+Shift+Arrow** moves a visible pinned overlay by 40 pixels. A shortcut may be unavailable when another app has claimed it.
 - **Click-through** or **Ctrl+Shift+M** sends clicks to the window underneath. Press the shortcut again or run the launcher to regain control.
 - Live calls open with two floating bars. Drag the top bar to move them. The monitor and microphone buttons control audio. **Answer** opens suggestions, **Screenshot** reads screen text locally for review, and **Chat** opens the text box. Shortcuts shown on the bar work while Perch has focus. The timer shows elapsed time.
@@ -27,7 +38,7 @@ Perch uses Windows tool windows with no taskbar button or notification area icon
 
 ## NVIDIA answers and optional speech recognition
 
-For text-only use of NVIDIA, keep **English speech engine** set to **Local**, select **NVIDIA** for **Answer engine**, enter an NVIDIA API key and save. This sends the prompt, title, selected reference text and transcript excerpts to NVIDIA's chat endpoint for Gemma 3 12B. It applies to automatic answers, typed questions, notes, feedback and mock interviews. Screenshot text is included if submitted. Get permission before sharing meeting or document content. For offline answers choose **Local · Qwen** in the Offline edition.
+For text-only use of NVIDIA, keep **Speech engine** set to **Local**, select **NVIDIA** for **Answer engine**, enter an NVIDIA API key and save. This sends the prompt, title, selected reference text and transcript excerpts to NVIDIA's chat endpoint for Gemma 3 12B or 4B. It applies to automatic answers, typed questions, notes, feedback and mock interviews. Screenshot text is included if submitted. Get permission before sharing meeting or document content. For offline answers choose **Local · Qwen** in the Offline edition.
 
 Get an API key from [NVIDIA Parakeet CTC](https://build.nvidia.com/nvidia/parakeet-ctc-1_1b-asr/api). In **Settings → Transcription**, choose **NVIDIA Parakeet**, paste the key and save. Perch encrypts it using Electron safeStorage in the current Windows profile. **Remove key** deletes the stored credential and returns to local transcription. Revoke a key through NVIDIA if it has been exposed.
 
@@ -35,16 +46,28 @@ With NVIDIA speech enabled, Vosk still supplies partial text and detects pauses.
 
 ## Data and limits
 
-- Vosk small English and Qwen2.5 1.5B run on the CPU. Local mode requires no API keys. Verify generated statements. Speech accuracy depends on accent, audio quality and vocabulary. The assistant uses excerpts of context and recent transcript text. Long calls can have incomplete summaries.
+- Small Vosk models and Qwen2.5 1.5B run on the CPU. Local mode requires no API keys. Verify generated statements. Speech accuracy depends on accent, audio quality and vocabulary. The assistant uses excerpts of context and recent transcript text. Long calls can have incomplete summaries.
 - Perch keeps audio buffers in memory. Saved transcripts, prompts, answers, document text and preferences use unencrypted Electron local storage in the Windows user profile, normally under %APPDATA%\Perch. Removing a document does not remove references in prior generated answers. Export important sessions before clearing data. If storage fills up, export before leaving.
 - Meeting alerts are optional and work while Perch is running. They use Windows microphone activity for selected browsers and meeting apps. They can miss calls. Detection never starts capture.
-- This is a standalone implementation of the main workflows. It does not include cloud login, subscription handling, cross-device sync, the vendor's models, online job scraping, native echo cancellation or an automatic updater.
+- This is a standalone implementation of the main workflows. It does not include cloud login, subscription handling, the vendor's models, online job scraping, native echo cancellation or unattended installation of unsigned updates.
+
+## Hands-free practice
+
+Start a mock interview, use headphones and enable Hands-free and the microphone. Finalized speech followed by a two-second pause advances the interview. Detected speech can interrupt spoken questions. The final turn requests a debrief. Disable Hands-free to return to manual turns. Speech recognition, answer generation and Windows speech synthesis run in sequence. Installed voice support varies by language.
+
+## Encrypted folder sync
+
+In Settings choose a passphrase of at least 12 characters, click Choose folder and sync, then select a private, dedicated OneDrive or other synchronized folder. Repeat on each device after the cloud client finishes transferring files. Use the same passphrase every time. Perch merges saved sessions and documents on demand. Each device maintains a separate encrypted file. The most recently edited version wins, and deletions propagate when you sync. Keep device clocks accurate and back up before syncing. Other devices and your cloud provider may retain older copies. Local app storage remains unencrypted. Temporary sessions, preferences, audio and keys are excluded.
+
+## Updates
+
+Open Releases in Settings to use your GitHub account in a browser. For in-app checks of this private repository, supply a fine-grained GitHub token restricted to this repository with read-only Contents access. Check now verifies access. Only select Remember if you want Windows to protect a saved copy for startup checks. Remove access deletes it from this device. No update request runs at startup unless enabled. Downloads use the matching edition and are checked against the size and SHA-256 digest returned by GitHub. Confirm the installer source and quit Perch before manually running it. A digest check does not establish publisher identity.
 
 ## Restore and test
 
-For a new Windows x64 checkout, install 64-bit Python 3.12 and run `python setup.py` from the project folder. Allow about 2 GB for Electron, Python libraries and model files. Then launch **Start Perch.cmd**. With Node installed, `npm start` also works.
+For a new Windows x64 checkout, install 64-bit Python 3.12 and run `python setup.py` from the project folder. Allow at least 3 GB for Electron, Python libraries and model files. Then launch **Start Perch.cmd**. With Node installed, `npm start` also works.
 
-Run `python test_app.py` for document import, synthesized speech and silent loopback tests. Run `.runtime\electron\electron.exe smoke.cjs` from PowerShell for an isolated test profile with generated questions and answers. The smoke test replaces that test profile's session data. It does not open recording devices.
+Run `node --test test_services.cjs` for sync and update integrity. Run `python test_app.py` for document import, synthesized speech and silent loopback tests. Run `.runtime\electron\electron.exe smoke.cjs` from PowerShell for an isolated test profile with generated questions and answers. The smoke test replaces that test profile's session data. It does not open recording devices.
 
 
 ## Hardware checks

@@ -140,6 +140,9 @@ app.once("browser-window-created", (_, win) => {
         return;
       }
       if (process.argv.includes("--privacy")) {
+        await run("if(document.body.classList.contains('collapsed')) $('floatExpand').click(); true");
+        await wait("!document.body.classList.contains('collapsed')");
+        await wc.insertCSS("#marker{position:fixed;z-index:9999;left:32px;top:36px}");
         for (let i = 0; i < 30 && !win.isAlwaysOnTop(); i++) await delay(100);
         console.log(
           "Test window",
@@ -215,7 +218,7 @@ app.once("browser-window-created", (_, win) => {
       console.log("Hardware test passed");
     } catch (err) {
       console.error(err.message);
-      process.exitCode = 1;
+      app.exit(1);
     } finally {
       clearTimeout(cutoff);
       if (!win.isDestroyed()) win.destroy();

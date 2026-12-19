@@ -9,11 +9,13 @@ const {
   Menu,
   globalShortcut,
   safeStorage,
+  shell,
 } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawn, execFile } = require("node:child_process");
 const readline = require("node:readline");
+const {syncFolder, latest, downloadUpdate} = require("./services.cjs");
 let win,
   quitting = false,
   worker,
@@ -25,6 +27,58 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.whenReady().then(() => {
     const keyPath = path.join(app.getPath("userData"), "parakeet.key");
+    const updatePath = path.join(app.getPath("userData"), "updates.key");
+    const edition = fs.existsSync(path.join(__dirname,".runtime","assistant.gguf")) ? "Offline" : "Lite";
+    let downloading = false;
+    ipcMain.handle("manage", async (e, action, input = {}) => {
+      if (e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame)
+        throw Error("Invalid window");
+      try {
+        if (action === "sync") {
+          const choice = await dialog.showOpenDialog(win, {title:"Choose your private Perch sync folder", properties:["openDirectory","createDirectory"]});
+          if (choice.canceled) return {};
+          return {data: await syncFolder(choice.filePaths[0],input.password,input.device,input.data)};
+        }
+        if (action === "remove-access") {
+          fs.rmSync(updatePath, {force:true});
+          return {message:"GitHub update access removed."};
+        }
+        if (action === "version") return {message:"Perch " + app.getVersion() + " · " + edition +
+          (fs.existsSync(updatePath) ? " · Update access saved" : "")};
+        if (action === "releases") {
+          await shell.openExternal("https://github.com/PiyushAnand2006/Perch-AI/releases/latest");
+          return {};
+        }
+        if (action === "login") {
+          if (!app.isPackaged) return {error:"Install Perch first to enable startup."};
+          app.setLoginItemSettings({openAtLogin: !!input.enabled});
+          return {message:app.getLoginItemSettings().openAtLogin ? "Startup enabled" : "Startup disabled"};
+        }
+        if (!["check","download"].includes(action)) return {};
+        const token = input.token || (fs.existsSync(updatePath) ?
+          (await safeStorage.decryptStringAsync(fs.readFileSync(updatePath))).result : "");
+        if (token && !/^github_pat_[a-zA-Z0-9_]{30,255}$/.test(token))
+          return {error:"Use a fine-grained GitHub token with read-only Contents access."};
+        const asset = await latest(app.getVersion(),edition,token);
+        if (input.token && input.remember) {
+          if (!await safeStorage.isAsyncEncryptionAvailable()) throw Error("No encryption");
+          fs.writeFileSync(updatePath,await safeStorage.encryptStringAsync(input.token));
+        }
+        if (!asset) return {message:"You have the latest version."};
+        if (action === "check") return {version:asset.version, message:"Version " + asset.version + " is available."};
+        if (downloading) return {message:"An update is already downloading."};
+        downloading = true;
+        try {
+          const file = await downloadUpdate(asset, token, app.getPath("downloads"));
+          shell.showItemInFolder(file);
+          return {message:"Installer verified in Downloads. Quit Perch before installing."};
+        } finally { downloading = false; }
+      } catch (err) {
+        return {error:action==="sync" ? "Sync failed. Check the folder, passphrase, file size and format." :
+          err.code==="EEXIST" ? "A file with that name already exists in Downloads." :
+          "Update unavailable. Check your network and repository access or open Releases."};
+      }
+    });
     async function savedKey() {
       return fs.existsSync(keyPath)
         ? (await safeStorage.decryptStringAsync(fs.readFileSync(keyPath)))
@@ -154,7 +208,32 @@ else {
         bird.setPosition(x - 30, y - 30);
       }
     });
-    globalShortcut.register("Control+Shift+Space", toggle);
+    let callKeys = false;
+    const bindings = {
+      "Control+Enter": "ask", "Control+Shift+Enter": "screen",
+      "Control+Alt+Enter": "screen", "Control+Shift+Space": "chat",
+      "Control+H": "hide", "Control+Left": "previousAnswer",
+      "Control+Right": "nextAnswer", "Control+Up": "scrollUp",
+      "Control+Down": "scrollDown", "Control+Backspace": "clearAnswers",
+      "Control+Shift+Backspace": "clear",
+    };
+    function sessionKeys(active) {
+      const failed = [];
+      for (const [key, action] of Object.entries(bindings)) {
+        globalShortcut.unregister(key);
+        if (active && callKeys) {
+          const registered = globalShortcut.register(key, () => {
+            if (action === "hide") return win.hide();
+            if (["chat","clear","clearAnswers"].includes(action)) show();
+            emit({type: "call-key", action});
+          });
+          if (!registered) failed.push(key);
+        }
+      }
+      if (!active || !callKeys) globalShortcut.register("Control+Shift+Space", toggle);
+      if (failed.length) emit({type:"error", message:"Shortcuts unavailable: " + failed.join(", ")});
+    }
+    sessionKeys(false);
     globalShortcut.register("Control+Shift+H", toggle);
     app.on("before-quit", () => {
       quitting = true;
@@ -176,6 +255,7 @@ else {
       Down: [0, 1],
     };
     function moveShortcuts(active) {
+      sessionKeys(active);
       const clickKey = "Control+Shift+M";
       if (active) globalShortcut.register(clickKey, () => passThrough(!pass));
       else globalShortcut.unregister(clickKey);
@@ -211,7 +291,7 @@ else {
       if (value && !fullBounds) fullBounds = win.getBounds();
       const b = fullBounds;
       if (!b) return;
-      const a = screen.getDisplayMatching(b).workArea;
+      const a = screen.getDisplayMatching(win.getBounds()).workArea;
       const width = value ? Math.min(748, a.width) : b.width,
         height = value === "bar" ? 92 : value ? Math.min(530, a.height) : b.height;
       const pos = win.getBounds();
@@ -322,7 +402,20 @@ else {
           if (ready) emit({ type: "ready" });
           send({ type: "devices" });
           break;
+        case "next-display": {
+          const screens = screen.getAllDisplays();
+          if (screens.length < 2) {
+            emit({type:"error", message:"Only one display is connected."});
+            break;
+          }
+          const bounds = win.getBounds();
+          const from = screen.getDisplayMatching(bounds);
+          const next = screens[(screens.findIndex(d => d.id === from.id) + 1) % screens.length].workArea;
+          win.setPosition(next.x + Math.max(0, Math.round((next.width-bounds.width)/2)), next.y + 10);
+          break;
+        }
         case "pin":
+          callKeys = !!data.shortcuts;
           overlay(!!data.value);
           break;
         case "opacity":
@@ -336,7 +429,7 @@ else {
             ],
           });
           if (!result.canceled)
-            send({ type: "import", path: result.filePaths[0] });
+            send({ type: "import", path: result.filePaths[0], job:data.job });
           break;
         }
         case "screen": {
@@ -344,13 +437,16 @@ else {
             const display = screen.getDisplayNearestPoint(
               screen.getCursorScreenPoint(),
             );
-            const sources = await desktopCapturer.getSources({
-              types: ["screen"],
-              thumbnailSize: { width: 1920, height: 1080 },
-            });
-            const source =
-              sources.find((s) => s.display_id === String(display.id)) ||
-              sources[0];
+            let source;
+            for (let attempt=0; attempt<2; attempt++) {
+              const sources = await desktopCapturer.getSources({
+                types: ["screen"],
+                thumbnailSize: { width: 1920, height: 1080 },
+              });
+              source = sources.find(s => s.display_id === String(display.id)) ||
+                (screen.getAllDisplays().length === 1 ? sources[0] : null);
+              if (source && !source.thumbnail.isEmpty()) break;
+            }
             if (!source || source.thumbnail.isEmpty())
               throw Error("No screen image available");
             const ocr = execFile(
@@ -366,6 +462,7 @@ else {
                 emit({
                   type: "ocr",
                   id: data.id,
+                  preview: source.thumbnail.resize({width:720}).toJPEG(72).toString("base64"),
                   text: err ? "" : text.trim(),
                   message: err
                     ? "Windows OCR failed. Paste the question instead."

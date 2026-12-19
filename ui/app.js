@@ -36,6 +36,7 @@ let historyRows = read("sessions", []),
     auto: false,
     voice: true,
   });
+const languages = [["en","English"],["hi","Hindi"],["es","Spanish"],["fr","French"],["de","German"]];
 let current,
   page,
   devices = [],
@@ -95,6 +96,7 @@ function store(key, value) {
 }
 function persist() {
   if (!current?.save) return true;
+  current.updated = Date.now();
   const next = [current, ...historyRows.filter((s) => s.id !== current.id)];
   if (!store("sessions", next)) return false;
   historyRows = next;
@@ -214,7 +216,7 @@ function list() {
         const s = rows.find((row) => row.id === b.dataset.details);
         if (!s.ended) return setup(s.mode, s);
         const names = docs
-          .filter((d) => s.docs.includes(d.id))
+          .filter((d) => s.docs.includes(d.id) || d.id === s.resume)
           .map((d) => d.name);
         dialog(
           "Call details",
@@ -241,6 +243,7 @@ function list() {
           () => {
             const next = historyRows.filter((s) => s.id !== b.dataset.delete);
             if (store("sessions", next)) {
+              store("deleted", [...read("deleted",[]),b.dataset.delete]);
               historyRows = next;
               list();
             }
@@ -279,6 +282,7 @@ function library() {
           () => {
             const next = docs.filter((_, i) => i !== Number(b.dataset.remove));
             if (store("documents", next)) {
+              store("deleted", [...read("deleted",[]),d.id]);
               docs = next;
               library();
             }
@@ -293,7 +297,7 @@ function editDocument(d) {
     "Save document",
     () => {
       const next = [
-        { id: d.id, name: $("name").value, text: $("text").value },
+        { id: d.id, name: $("name").value, text: $("text").value, updated:Date.now() },
         ...docs.filter((x) => x.id !== d.id),
       ];
       if (!store("documents", next)) return false;
@@ -309,7 +313,7 @@ function settings() {
     <h2>Transcription</h2>
     ${select(
       "provider",
-      "English speech engine",
+      "Speech engine",
       [
         ["local", "Local · Vosk"],
         ["nvidia", "NVIDIA Parakeet · cloud"],
@@ -317,23 +321,33 @@ function settings() {
       prefs.cloud ? "nvidia" : "local",
     )}
     <p class="hint">Local keeps audio on this PC. NVIDIA Parakeet sends speech clips to NVIDIA for final text.</p>
+    ${select("speechLanguage","Speech language",languages,prefs.speechLanguage || "en")}
     <h2>AI answers</h2>
     ${select("answerProvider", "Answer engine", [
       ["local", window.perch.localModel ? "Local · Qwen" : "Off · local model not installed"],
       ["nvidia", "NVIDIA · Gemma 3 12B"],
-    ], prefs.cloudAnswers ? "nvidia" : "local")}
+      ["small", "NVIDIA · Gemma 3 4B"],
+    ], prefs.cloudAnswers ? (prefs.smallModel ? "small" : "nvidia") : "local")}
     <p class="hint">NVIDIA answers send the question, session title, transcript excerpts and selected reference text to NVIDIA. This includes automatic answers, mock interviews and notes. Keep speech set to Local to avoid sending audio.</p>
     <label>NVIDIA API key<input id="speechKey" type="password" autocomplete="off" placeholder="nvapi-…" maxlength="518"></label>
     <div class="between"><small id="keyInfo" role="status">Checking key…</small><button class="small" type="button" id="forgetKey">Remove key</button></div>
     <h2>Session defaults</h2>${check("auto", "Suggest answers after the other speaker pauses", prefs.auto)}
+    ${check("callKeys", "Use global shortcuts during pinned calls", prefs.callKeys)}
+    <p class="hint">Overrides other apps while pinned. Ctrl+Enter answers, Ctrl+Shift+Enter reads screen text, Ctrl+Shift+Space opens chat, Ctrl+H hides. Ctrl+Left/Right browses answers, Ctrl+Up/Down scrolls. Ctrl+Backspace asks to clear answers, Ctrl+Shift+Backspace asks to clear transcript.</p>
     <p class="hint">Minimize to the floating bird. Right-click it to stop audio or quit. Ctrl+Shift+H shows or hides Perch. In an overlay, Ctrl+Shift+M toggles click-through and Ctrl+Shift+Arrow moves the window. Close stops audio.</p>
     ${check("save", "Save sessions on this computer", prefs.save)}${check("voice", "Read mock questions aloud", prefs.voice)}
     ${check("detect", "Notify me when a meeting app uses the microphone", prefs.detect)}
     <p class="hint">Detection checks Windows activity for common meeting apps and browsers. It can miss meetings or flag other microphone use. No audio is recorded by detection.</p>
     <div class="actions"><button class="primary">Save settings</button></div></form>`;
   deviceFields();
+  serviceSettings();
   send({ type: "devices" });
   const field = $("speechKey");
+  $("provider").onchange = () => {
+    $("speechLanguage").disabled = $("provider").value === "nvidia";
+    if ($("speechLanguage").disabled) $("speechLanguage").value = "en";
+  };
+  $("provider").onchange();
   function status(result) {
     if (!field.isConnected) return;
     $("keyInfo").textContent =
@@ -348,6 +362,7 @@ function settings() {
     if (!result.error) {
       field.value = "";
       $("provider").value = "local";
+      $("provider").onchange();
       $("answerProvider").value = "local";
       prefs.cloudAnswers = false;
       prefs.cloud = false;
@@ -360,9 +375,11 @@ function settings() {
       mic: $("mic").value,
       system: $("system").value,
       cloud: $("provider").value === "nvidia",
-      cloudAnswers: $("answerProvider").value === "nvidia",
+      speechLanguage: $("speechLanguage").value,
+      cloudAnswers: $("answerProvider").value !== "local",
+      smallModel: $("answerProvider").value === "small",
     };
-    for (const id of ["auto", "save", "voice", "detect"])
+    for (const id of ["auto", "save", "voice", "detect", "callKeys"])
       next[id] = $(id).checked;
     const key = field.value.trim();
     const result = await window.perch.key(key ? "save" : "status", key);
@@ -376,6 +393,76 @@ function settings() {
       send({ type: "detect", value: !!prefs.detect });
       notify("Settings saved");
     }
+  };
+}
+function serviceSettings() {
+  $("body").insertAdjacentHTML("beforeend",`<section class="stack box services">
+    <h2>Encrypted folder sync</h2>
+    <p>Select a private OneDrive or other synced folder on each PC. Sync merges saved sessions and documents. Newer edits win and deletions propagate. Keys and audio stay local.</p>
+    <label>Shared passphrase<input id="syncPass" type="password" autocomplete="off" maxlength="256" placeholder="At least 12 characters"></label>
+    <small>Keep this passphrase safe. It cannot be recovered.</small>
+    <button id="syncNow">Choose folder and sync</button><p role="status" id="syncStatus"></p>
+    <h2>Updates and startup</h2><p id="version"></p>
+    ${check("login","Open Perch at Windows sign-in",read("login",false))}
+    ${check("updates","Check GitHub automatically at startup",read("updates",false))}
+    <p>For private releases use a fine-grained GitHub token with read-only Contents access to Perch-AI only, or open Releases in your browser. Installation requires your approval.</p>
+    <label>Optional GitHub update access<input type="password" id="updateToken" autocomplete="off" placeholder="github_pat_…"></label>
+    ${check("rememberUpdate","Save verified access using Windows encryption",false)}
+    <div class="toolbar"><button id="checkUpdate">Check now</button><button id="getUpdate" hidden>Download update</button><button id="releases">Open Releases</button><button id="removeAccess">Remove access</button></div>
+    <p id="updateStatus" role="status"></p>
+  </section>`);
+  const manage=window.perch.manage, status=$("updateStatus"), version=$("version");
+  const token=$("updateToken"), download=$("getUpdate");
+  manage("version").then(r => version.textContent=r.message);
+  $("login").onchange=async e=>{
+    const enabled=e.target.checked, r=await manage("login",{enabled});
+    status.textContent=r.error || r.message;
+    if (!r.error) store("login",enabled);
+    else e.target.checked=!enabled;
+  };
+  $("updates").onchange=e=>store("updates",e.target.checked);
+  $("releases").onclick=()=>manage("releases");
+  for (const [id,action] of [["checkUpdate","check"],["getUpdate","download"],["removeAccess","remove-access"]]) {
+    $(id).onclick=async e=>{
+      const button=e.target, remember=$("rememberUpdate").checked;
+      button.disabled=true;
+      status.textContent=action==="download" ? "Downloading and verifying…" : "Checking…";
+      try {
+        const r=await manage(action,{token:token.value.trim(),remember});
+        status.textContent=r.error || r.message;
+        download.hidden=!r.version;
+        if (!r.version || remember) token.value="";
+        version.textContent=(await manage("version")).message;
+      } finally {button.disabled=false;}
+    };
+  }
+  $("syncNow").onclick=async ()=>{
+    const message=$("syncStatus"), pass=$("syncPass");
+    if (pass.value.length<12) {message.textContent="Use at least 12 characters.";return;}
+    const device=read("deviceId",null) || uuid();
+    if (!store("deviceId",device)) return;
+    const data={sessions:historyRows,docs,deleted:read("deleted",[])};
+    const payload={device,password:pass.value,data};
+    pass.value="";
+    message.textContent="Syncing…";
+    document.body.inert=true;
+    try {
+      const r=await manage("sync",payload);
+      if (!r.data) {message.textContent=r.error || "Sync canceled.";return;}
+      const prior=["sessions","documents","deleted"].map(k=>[k,localStorage.getItem(k)]);
+      try {
+        localStorage.setItem("sessions",JSON.stringify(r.data.sessions));
+        localStorage.setItem("documents",JSON.stringify(r.data.docs));
+        localStorage.setItem("deleted",JSON.stringify(r.data.deleted));
+      } catch {
+        for (const [k] of prior) localStorage.removeItem(k);
+        for (const [k,v] of prior) if (v!==null) localStorage.setItem(k,v);
+        message.textContent="Local storage full. Previous records restored.";
+        return;
+      }
+      historyRows=r.data.sessions; docs=r.data.docs;
+      message.textContent="Synced "+historyRows.length+" sessions and "+docs.length+" documents.";
+    } finally {document.body.inert=false;}
   };
 }
 function deviceFields() {
@@ -396,6 +483,8 @@ function deviceFields() {
     .join("");
 }
 function setup(mode, existing) {
+  const defaults = existing || read("answerDefaults", {});
+  const choice = (id, label, items) => select(id, label, items.map(t => [t,t]), defaults[id]);
   dialog(
     existing ? "Edit session" : "New session",
     `${select(
@@ -417,13 +506,17 @@ function setup(mode, existing) {
     5,
   )}</div>
   <label>Context<textarea id="context" maxlength="3000" placeholder="Job description, agenda or details to keep in mind"></textarea></label>
-  ${docs.length ? "<div><h3>Reference documents</h3>" + docs.map((d, i) => check("doc" + i, esc(d.name), false)).join("") + "</div>" : ""}
-  ${select(
-    "style",
-    "Response style",
-    ["Concise", "Detailed", "STAR method"].map((t) => [t, t]),
-    "Concise",
-  )}
+  <button id="jobFile" type="button" class="small">Add job description or agenda from file</button>
+  ${docs.length ? select("resume", "Résumé", [["", "None"], ...docs.map(d => [d.id, d.name])], existing?.resume) : ""}
+  ${docs.length ? '<div><div class="between"><h3>Reference documents</h3><button type="button" id="allDocs" class="small">Select all</button><button type="button" id="noDocs" class="small">None</button></div>' + docs.map((d, i) => check("doc" + i, esc(d.name), false)).join("") + "</div>" : ""}
+  <div class="two">${choice("style","Answer length",["Concise","Balanced","Detailed"])}
+  ${choice("tone","Tone",["Simple","Formal"])}</div>
+  <div class="two">${choice("format","Format",["Balanced","Paragraph","Bullet points"])}
+  <label>Answer language<input id="language" maxlength="40" value="${esc(defaults.language || "English")}"></label></div>
+  ${check("star", "Use the STAR method for behavioral questions", defaults.star || defaults.style === "STAR method")}
+  ${check("fillers", "Allow conversational fillers in paragraphs", defaults.fillers)}
+  <label>Answer instructions<textarea id="instructions" maxlength="500" placeholder="For example, lead with a concrete example.">${esc(existing?.instructions)}</textarea></label>
+  <small>Speech recognition · ${languages.find(([id])=>id===prefs.speechLanguage)?.[1] || "English"}. Change it in Settings. Answer language support varies by model. ${prefs.cloudAnswers ? "NVIDIA receives prompts and selected reference text." : ""}</small>
   ${check("auto", "Auto-answer system audio", prefs.auto)}${check("save", "Save transcript, context and answers locally", prefs.save)}
   <p class="hint">Get permission from participants before transcribing. Microphone and system audio start off. ${prefs.cloud ? "NVIDIA cloud transcription sends speech clips to NVIDIA." : "Local transcription is selected."}</p>`,
     existing ? "Save changes" : "Start session",
@@ -441,19 +534,28 @@ function setup(mode, existing) {
         count: Number($("count").value),
         context: $("context").value,
         style: $("style").value,
+        resume: $("resume")?.value || "",
+        tone: $("tone").value,
+        format: $("format").value,
+        star: $("star").checked,
+        fillers: $("format").value === "Paragraph" && $("fillers").checked,
+        language: $("language").value.trim() || "English",
+        instructions: $("instructions").value.trim(),
         docs: docs.filter((_, i) => $("doc" + i).checked).map((d) => d.id),
         save: $("save").checked,
         auto: $("auto").checked,
       };
       if (existing) {
         const next = historyRows.map((s) =>
-          s.id === existing.id ? { ...s, ...changes } : s,
+          s.id === existing.id ? { ...s, ...changes, updated:Date.now() } : s,
         );
         if (!store("sessions", next)) return false;
         historyRows = next;
         list();
         return;
       }
+      const { style, tone, format, language, star, fillers } = changes;
+      store("answerDefaults", {style, tone, format, language, star, fillers});
       room({
         id: uuid(),
         ...changes,
@@ -464,7 +566,7 @@ function setup(mode, existing) {
     },
   );
   if (existing) {
-    for (const id of ["title", "company", "focus", "count", "context", "style"])
+    for (const id of ["title", "company", "focus", "count", "context"])
       $(id).value = existing[id] ?? $(id).value;
     $("mode").disabled = true;
     $("auto").checked = existing.auto;
@@ -474,6 +576,15 @@ function setup(mode, existing) {
       (d, i) => ($("doc" + i).checked = existing.docs.includes(d.id)),
     );
   }
+  if (docs.length) {
+    $("allDocs").onclick = () => docs.forEach((_,i) => { $("doc"+i).checked = true; });
+    $("noDocs").onclick = () => docs.forEach((_,i) => { $("doc"+i).checked = false; });
+  }
+  const jobFile = $("jobFile");
+  jobFile.dataset.request = uuid();
+  jobFile.onclick = () => send({type:"import", job:jobFile.dataset.request});
+  $("format").onchange = () => { $("fillers").disabled = $("format").value !== "Paragraph"; };
+  $("format").onchange();
   $("mode").onchange = () => {
     $("auto").parentElement.hidden = $("mode").value === "Mock interview";
     $("mockPrefs").hidden = $("mode").value !== "Mock interview";
@@ -493,7 +604,41 @@ const labels = {
   debrief: "Interview debrief",
 };
 function entry(who, text, cls = "") {
-  return `<div class="entry ${cls}"><b>${esc(who)}</b>${esc(text)}</div>`;
+  let body = esc(text);
+  if (cls === "answer") {
+    // Escape first. Only locally generated formatting tags enter the DOM.
+    body = body.split("```").map((part, i) => i % 2
+      ? "<pre>" + part + "</pre>"
+      : part.replace(/^#{1,4} (.+)$/gm, "<strong>$1</strong>")
+          .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
+          .replace(/`([^`\n]+)`/g, "<code>$1</code>")).join("");
+  }
+  return `<div class="entry ${cls}"><b>${esc(who)}</b>${body}</div>`;
+}
+let answerIndex = -1;
+function answerControls(s) {
+  const count = s.answers.length;
+  const index = answerIndex < 0 ? count - 1 : answerIndex;
+  $("previousAnswer").disabled = !!busy || index < 1;
+  $("nextAnswer").disabled = !!busy || index >= count - 1;
+  $("showAll").textContent = answerIndex < 0 ? "All · " + count : (index + 1) + "/" + count;
+  $("showAll").disabled = !!busy || !count;
+  $("copyAnswer").disabled = $("clearAnswers").disabled = !!busy || !count;
+}
+function reviewFeedback(s) {
+  const old = s.feedback || {};
+  dialog("Session feedback",
+    select("rating","Were the answers helpful?", [["yes","Yes"],["partly","Partly"],["no","No"]],old.rating || "partly") +
+    select("reason","Main reason",["Accuracy","Relevance","Timing","Clarity","Other"].map(v=>[v,v]),old.reason) +
+    '<label>Comment<textarea id="comment" maxlength="2000">' + esc(old.comment) + '</textarea></label>' +
+    (s.answers.length ? '<h3>Mark answers to revisit</h3>' : '') +
+    s.answers.map((a,i)=>check("flag"+i,esc(a.text.slice(0,85)),a.flagged)).join("") +
+    "<small>Private to this session. Included in text exports.</small>", "Save feedback", () => {
+      s.feedback = {rating: $("rating").value, reason: $("reason").value, comment: $("comment").value};
+      s.answers.forEach((a,i)=>{a.flagged=$("flag"+i).checked;});
+      draw();
+      return persist();
+    });
 }
 function expandCoach() {
   if (document.body.classList.contains("collapsed"))
@@ -520,7 +665,7 @@ function floatingBars() {
     </div>
     <div id="floatOptions" hidden>
       <button data-action="pass">Click-through</button><button data-action="hide">Hide</button>
-      <button data-action="exit">End session</button>
+      <button data-action="moveDisplay">Next display</button><button data-action="exit">End session</button>
     </div></div>`;
 }
 function bindBars() {
@@ -552,6 +697,7 @@ function bindBars() {
 }
 function draw() {
   const s = current;
+  answerControls(s);
   if ($("liveText")) {
     const text = $("liveText");
     text.textContent = Object.values(partial).filter(Boolean).join(" ") ||
@@ -578,11 +724,11 @@ function draw() {
     );
   if (!busy) {
     $("answers").innerHTML =
-      s.answers
+      (answerIndex < 0 ? s.answers : [s.answers[answerIndex]])
         .map(
           (a) =>
             (a.question ? entry("You", a.question) : "") +
-            entry(labels[a.action], a.text, "answer"),
+            entry((a.flagged ? "★ " : "") + labels[a.action], a.text, "answer"),
         )
         .join("") ||
       empty(
@@ -592,10 +738,12 @@ function draw() {
           : "Ask a question or get a suggestion from the transcript.",
       );
   }
-  for (const id of ["lines", "answers"]) $(id).scrollTop = $(id).scrollHeight;
+  $("lines").scrollTop = $("lines").scrollHeight;
+  if (answerIndex < 0) $("answers").scrollTop = $("answers").scrollHeight;
 }
 function room(s) {
   current = s;
+  answerIndex = -1;
   manual = 0;
   ending = false;
   clearInterval(timer);
@@ -613,8 +761,10 @@ function room(s) {
       live
         ? `<div class="toolbar"><button id="mic" class="small">${icon("mic")} Microphone off</button>
       ${mock ? '<button id="next" class="small">Next question</button><button id="coach" class="small">Get feedback</button>' : `<button id="system" class="small">${icon("wave")} System audio off</button>${check("auto", "Auto-answer", s.auto)}`}
+      ${mock ? check("handsFree","Hands-free",false) : ""}
       <button id="screen" class="small" title="Read text from the current screen for review before sending">${icon("screen")} Read screen</button>
-      <small>${prefs.cloud ? "NVIDIA · " : ""}${s.save ? "Saved locally" : "Temporary session"}</small></div>`
+      <button class="small" id="moveDisplay">Next display</button>
+      <small>${prefs.cloud || prefs.cloudAnswers ? "NVIDIA · " : ""}${s.save ? "Saved locally" : "Temporary session"}</small></div>`
         : ""
     }
     <div class="columns"><section class="pane"><div class="between"><h3>Transcript</h3><div><button class="flat small" id="smaller" aria-label="Smaller text">A−</button><button class="flat small" id="larger" aria-label="Larger text">A+</button><button class="flat small" id="clear">Clear</button></div></div>
@@ -630,20 +780,58 @@ function room(s) {
           )}</select><input id="line" aria-label="Transcript text" placeholder="Add a line…" required><button class="small" aria-label="Add line">${icon("plus")}</button></form>`
         : ""
     }</section>
-    <section class="pane"><div class="between"><h3>Assistant</h3><button id="notes" class="small">Generate notes</button></div>
+    <section class="pane"><div class="between"><h3>Assistant</h3>${live ? "" : '<button id="reviewFeedback" class="small">Feedback</button>'}<button id="notes" class="small">Generate notes</button></div>
+    <div class="answerTools">
+      <button class="small" id="previousAnswer" aria-label="Previous answer">←</button>
+      <button class="small" id="showAll" title="Toggle all answers or latest">All</button>
+      <button class="small" id="nextAnswer" aria-label="Next answer">→</button>
+      <button class="small" id="copyAnswer" title="Copy selected or most recent answer">Copy</button>
+      <button class="small" id="clearAnswers" title="Clear answers and notes">Clear</button>
+    </div>
     <div class="log" id="answers"></div><div id="progress" role="status" class="hint"></div>
     <form id="draft"><textarea aria-label="Question" id="question" placeholder="${live ? "Type a question or use the transcript…" : "Ask about this session…"}"></textarea><button id="ask" class="primary">${live ? "Answer" : "Ask"}</button></form></section></div></div>`;
   if ($("floatBars")) bindBars();
+  if (!live) $("reviewFeedback").onclick = () => reviewFeedback(s);
+  function browse(index) {
+    if (busy) return;
+    expandCoach();
+    answerIndex = index;
+    draw();
+    $("answers").scrollTop = 0;
+  }
+  $("previousAnswer").onclick = () => browse((answerIndex < 0 ? s.answers.length - 1 : answerIndex) - 1);
+  $("nextAnswer").onclick = () => browse(answerIndex + 1);
+  $("showAll").onclick = () => browse(answerIndex < 0 ? s.answers.length - 1 : -1);
+  $("copyAnswer").onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(s.answers.at(answerIndex).text);
+      notify("Answer copied");
+    } catch { notify("Select the answer and press Ctrl+C to copy."); }
+  };
+  $("clearAnswers").onclick = () => dialog("Clear answers and notes?",
+    "<p>This removes all AI responses and notes from this session. The transcript stays intact.</p>",
+    "Clear answers", () => {
+      if (busy) cancel();
+      s.answers = [];
+      answerIndex = -1;
+      draw();
+      return persist();
+    });
   draw();
-  persist();
+  if (live) persist();
+  const applySize = (size) => {
+    for (const log of [$("lines"), $("answers")])
+      log.style.fontSize = Math.max(12, Math.min(26, size)) + "px";
+  };
+  applySize(read("fontSize",15));
   for (const [id, delta] of [
     ["larger", 1],
     ["smaller", -1],
   ])
     $(id).onclick = () => {
       const size = parseFloat(getComputedStyle($("lines")).fontSize);
-      for (const log of [$("lines"), $("answers")])
-        log.style.fontSize = Math.max(12, Math.min(26, size + delta)) + "px";
+      applySize(size + delta);
+      store("fontSize", parseFloat($("lines").style.fontSize));
     };
   function tick() {
     const secs = Math.floor(((s.ended || Date.now()) - s.start) / 1000);
@@ -683,10 +871,11 @@ function room(s) {
       ...s.answers.map(
         (a) =>
           (a.question ? "You: " + a.question + "\n" : "") +
-          labels[a.action] +
+          (a.flagged ? "[Review] " : "") + labels[a.action] +
           ": " +
           a.text,
       ),
+      ...(s.feedback ? ["Feedback · " + s.feedback.rating + " · " + s.feedback.reason, s.feedback.comment] : []),
     ].join("\n\n");
     const link = document.createElement("a");
     link.href = URL.createObjectURL(
@@ -707,11 +896,13 @@ function room(s) {
       return notify("Enter a question or add transcript text first.");
     manual = Date.now();
     clearTimeout(autoTimer);
-    request(
-      live ? (s.mode === "Meeting" ? "meeting" : "answer") : "ask",
-      question,
-    );
-    $("question").value = "";
+    const ask = () => {
+      request(live ? (s.mode === "Meeting" ? "meeting" : "answer") : "ask", question);
+      if (busy) $("question").value = "";
+    };
+    if (!question && live && !mock && s.lines.every(line => line.source === "mic"))
+      return dialog("Only your microphone was heard", "<p>Enable system audio to include the other speaker, or answer using your voice alone.</p>", "Use microphone text", ask);
+    ask();
   };
   $("question").onkeydown = (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
@@ -726,16 +917,19 @@ function room(s) {
       : notify("Add transcript text first.");
   if (!live) return;
   timer = setInterval(tick, 1000);
-  send({ type: "pin", value: true });
+  $("moveDisplay").onclick = () => send({type:"next-display"});
+  send({ type: "pin", value: true, shortcuts: prefs.callKeys });
   if (!mock) send({ type: "compact", value: s.answers.length ? true : "bar" });
   $("pin").onclick = () => {
     const value = $("pin").classList.toggle("active");
     $("pin").setAttribute("aria-pressed", String(value));
     overlayControls(value);
-    send({ type: "pin", value });
+    send({ type: "pin", value, shortcuts: prefs.callKeys });
   };
-  $("opacity").oninput = () =>
-    send({ type: "opacity", value: Number($("opacity").value) / 100 });
+  $("opacity").value = read("opacity",100);
+  $("opacity").oninput = () => send({ type: "opacity", value: Number($("opacity").value) / 100 });
+  $("opacity").onchange = () => store("opacity",Number($("opacity").value));
+  $("opacity").oninput();
   $("screen").onclick = () => {
     notify("Reading screen text locally…");
     send({ type: "screen", id: s.id });
@@ -748,12 +942,19 @@ function room(s) {
   for (const source of ["mic", "system"])
     if ($(source)) $(source).onclick = () => toggle(source);
   if (mock) {
-    $("next").onclick = () =>
+    $("handsFree").onchange = () => {
+      clearTimeout(autoTimer);
+      if ($("handsFree").checked)
+        notify("Use headphones and turn on your microphone. The next question starts after a two-second pause.");
+    };
+    $("next").onclick = () => {
+      clearTimeout(autoTimer);
       request(
         s.lines.filter((l) => l.source === "mock").length >= (s.count || 5)
           ? "debrief"
           : "mock",
       );
+    };
     $("coach").onclick = () =>
       s.lines.some((l) => l.source === "mic")
         ? request("coach")
@@ -766,7 +967,7 @@ function room(s) {
       persist();
     };
 }
-function toggle(source) {
+function toggle(source, device = prefs[source] || "") {
   if (audio[source]) {
     send({ type: "stop", source });
     return;
@@ -775,10 +976,11 @@ function toggle(source) {
   $(source).textContent = "Connecting…";
   send({
     type: "listen",
+    language: prefs.cloud ? "en" : prefs.speechLanguage || "en",
     cloud: !!prefs.cloud,
     source,
     ticket: audio[source],
-    device: prefs[source] || "",
+    device,
   });
 }
 function leave() {
@@ -818,6 +1020,14 @@ function addLine(source, text, forced = false) {
   current.lines.push({ source, text: text.trim() });
   persist();
   draw();
+  if (source === "mic" && $("handsFree")?.checked && !ending && !forced && audio.mic) {
+    const session = current;
+    clearTimeout(autoTimer);
+    autoTimer = setTimeout(() => {
+      if (current === session && !ending && audio.mic && $("handsFree")?.checked &&
+          !busy && !modal.open && !partial.mic) $("next").click();
+    }, 2000);
+  }
   if (
     source === "system" &&
     !forced &&
@@ -829,7 +1039,7 @@ function addLine(source, text, forced = false) {
     autoTimer = setTimeout(function afterPause() {
       if (!current?.auto || ending || current.ended) return;
       const cooldown = manual + 5000 - Date.now();
-      if (busy || cooldown > 0) {
+      if (busy || modal.open || cooldown > 0) {
         autoTimer = setTimeout(afterPause, Math.max(300, cooldown));
         return;
       }
@@ -845,18 +1055,25 @@ function request(action, question = "") {
     return notify("Enable NVIDIA answers and save your key in Settings first.");
   expandCoach();
   const s = current;
+  if (answerIndex >= 0) {
+    answerIndex = -1;
+    draw();
+  }
   speechSynthesis.cancel();
   busy = { id: uuid(), action, question, text: "" };
+  answerControls(s);
+  const resume = docs.find(d => d.id === s.resume);
   const ref = [
     s.context,
-    ...docs.filter((d) => s.docs.includes(d.id)).map((d) => d.text),
+    resume && "Résumé\n" + resume.text,
+    ...docs.filter((d) => d !== resume && s.docs.includes(d.id)).map((d) => d.text),
   ].filter(Boolean);
   const size = Math.floor(3000 / Math.max(1, ref.length));
   const context = ref.map((t) => t.slice(0, size)).join("\n");
   $("ask").textContent = "Stop";
   $("progress").textContent = prefs.cloudAnswers ? "Waiting for NVIDIA…" : "Thinking locally…";
   const follow =
-    action === "ask"
+    action === "ask" || (question && ["answer", "meeting"].includes(action))
       ? s.answers
           .slice(-2)
           .map((a) => a.question + "\n" + a.text)
@@ -865,13 +1082,17 @@ function request(action, question = "") {
   send({
     type: "generate",
     cloud: !!prefs.cloudAnswers,
+    smallModel: !!prefs.smallModel,
     id: busy.id,
     action,
     question,
+    language: s.language,
+    instructions: s.instructions,
     title: [s.title, s.company].filter(Boolean).join(" at "),
     style:
-      action === "answer"
-        ? s.style
+      action === "answer" || action === "meeting"
+        ? [s.style, s.tone, s.format, s.star && "Use STAR for behavioral questions",
+           s.fillers && "Use occasional conversational fillers"].filter(Boolean).join(". ")
         : action === "mock"
           ? (s.focus || "Mixed") + " interview."
           : "",
@@ -895,8 +1116,12 @@ function complete() {
   if (a.text.trim()) {
     if (a.action === "mock") {
       addLine("mock", a.text);
-      if (prefs.voice)
-        speechSynthesis.speak(new SpeechSynthesisUtterance(a.text));
+      if (prefs.voice || $("handsFree")?.checked) {
+        const utterance = new SpeechSynthesisUtterance(a.text);
+        const lang = languages.find(([,name]) => name.toLowerCase() === current.language?.toLowerCase());
+        if (lang) utterance.lang = lang[0];
+        speechSynthesis.speak(utterance);
+      }
     } else {
       current.answers.push(a);
       persist();
@@ -905,6 +1130,18 @@ function complete() {
   draw();
 }
 window.perch.on((m) => {
+  if (m.type === "call-key") {
+    if (!current || current.ended || ending || modal.open) return;
+    if (m.action === "chat") {
+      if ($("floatChat")) $("floatChat").click();
+      else $("question").focus();
+    } else if (m.action === "scrollUp" || m.action === "scrollDown") {
+      $("answers").scrollBy(0, m.action === "scrollUp" ? -120 : 120);
+    } else if (m.action === "ask") {
+      if (!busy) $("draft").requestSubmit();
+    } else $(m.action)?.click();
+    return;
+  }
   if (m.type === "pass") {
     document.body.classList.toggle("passthrough", m.value);
     $("pass").textContent = m.value
@@ -938,6 +1175,8 @@ window.perch.on((m) => {
     speechSynthesis.cancel();
     cancel();
     if ($("speechKey")) $("speechKey").value = "";
+    if ($("syncPass")) $("syncPass").value = "";
+    if ($("updateToken")) $("updateToken").value = "";
     return;
   }
   if (m.type === "ready" || m.type === "offline") {
@@ -958,6 +1197,15 @@ window.perch.on((m) => {
     return;
   }
   if (m.type === "document") {
+    if (m.job) {
+      if (!modal.open || $("jobFile")?.dataset.request !== m.job) return;
+      const field = $("context");
+      const text = [field.value.trim(), m.text].filter(Boolean).join("\n\n");
+      field.value = text.slice(0,field.maxLength);
+      field.focus();
+      notify(text.length > field.maxLength ? "Context limited to 3,000 characters. Review the excerpt." : "Added to this session’s context.");
+      return;
+    }
     if (!current) editDocument({ id: uuid(), name: m.name, text: m.text });
     return;
   }
@@ -967,15 +1215,35 @@ window.perch.on((m) => {
   }
   if (m.type === "error") {
     notify(m.message);
+    if (m.id && m.id === busy?.id && busy.question && !$("question").value)
+      $("question").value = busy.question;
     return;
   }
   if (!current) return;
   if (m.type === "ocr" && current.id === m.id && !current.ended) {
-    if (!m.text) return notify(m.message);
-    $("question").value += ($("question").value ? "\n" : "") + m.text;
-    if ($("floatChat")) $("floatChat").click();
-    else $("question").focus();
-    notify("Check the extracted text before asking.");
+    if (modal.open || ending) return notify("Finish the current dialog and retry screen reading.");
+    dialog("Review screen text",
+      '<p>The image stays on this PC. Edit the text before adding it to your draft.</p>' +
+      '<img id="localPreview" alt="Captured display preview">' +
+      '<label>Text to add<textarea rows="5" id="screenText"></textarea></label>',
+      "Add text", () => {
+        const text = $("screenText").value.trim();
+        if (!text) return false;
+        const draft = $("question");
+        const combined = [draft.value,text].filter(Boolean).join("\n");
+        if (combined.length>1800) {
+          notify("Keep the combined question under 1,800 characters.");
+          return false;
+        }
+        draft.value = combined;
+        requestAnimationFrame(()=>draft.focus());
+      });
+    const preview = $("localPreview"), excerpt = $("screenText");
+    preview.src = "data:image/jpeg;base64," + m.preview;
+    excerpt.value=m.text;
+    excerpt.placeholder=m.message || "Enter the text manually";
+    modal.addEventListener("close",()=>{preview.removeAttribute("src");excerpt.value="";},{once:true});
+    return;
   }
   if (m.source && m.ticket === audio[m.source]) {
     const src = m.source,
@@ -988,6 +1256,10 @@ window.perch.on((m) => {
       draw();
     }
     if (m.type === "partial") {
+      if (src === "mic" && m.text && $("handsFree")?.checked) {
+        clearTimeout(autoTimer);
+        speechSynthesis.cancel();
+      }
       if (src === "system" && m.text) clearTimeout(autoTimer);
       partial[src] = m.text;
       draw();
@@ -998,12 +1270,20 @@ window.perch.on((m) => {
       draw();
     }
     if (m.type === "stopped") {
+      if (src === "mic" && $("handsFree")) clearTimeout(autoTimer);
       delete audio[src];
       sourceState();
       delete partial[src];
       btn.textContent = name + " off";
       btn.classList.remove("active");
       draw();
+      if (m.deviceFailed && prefs[src] && !ending && !modal.open && !current.ended) {
+        const session = current;
+        dialog(name + " unavailable", "<p>The selected device could not be used. Retry once with the Windows default?</p>",
+          "Retry with default", () => {
+            if (current === session && !ending && !audio[src]) toggle(src, "");
+          });
+      }
     }
   }
   if (!busy || m.id !== busy.id) return;
@@ -1039,5 +1319,8 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && busy) cancel();
 });
 go();
+if (read("updates",false)) window.perch.manage("check").then(r => {
+  if (r.version && !current) notify(r.message+" See Settings to download.");
+});
 send({ type: "init" });
 send({ type: "detect", value: !!prefs.detect });
