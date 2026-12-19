@@ -13,8 +13,9 @@ setup.root = tools
 version = json.loads((base/"package.json").read_text())["version"]
 release = base / "release" / version
 release.mkdir(parents=True, exist_ok=True)
-lite = "--lite" in sys.argv
-name = f"Perch-{'Lite' if lite else 'Offline'}-Setup-{version}-x64.exe"
+web = "--web" in sys.argv
+lite = web or "--lite" in sys.argv
+name = f"Perch-{'Web' if web else 'Lite' if lite else 'Offline'}-Setup-{version}-x64.exe"
 archive = download("nsis.7z","https://github.com/electron-userland/electron-builder-binaries/releases/download/nsis-3.0.4.1/nsis-3.0.4.1.7z","9877DF902530F96357D13A7A31AE2B9DF67F48B11FFC9A1700A7C961574EC5FA")
 compiler = tools/"nsis/Bin/makensis.exe"
 if not compiler.exists():
@@ -58,9 +59,8 @@ with tempfile.TemporaryDirectory(dir=tools) as tmp:
         if not (item / "am/final.mdl").is_file():
             raise RuntimeError("Run setup.py to restore " + item.name)
         copy(item,dest/item.name)
-    if not lite:
-        for item in (rt/"cpu").glob("llama_cpp*"):
-            copy(item,dest/"cpu"/item.name)
+    for item in (rt/"cpu").glob("llama_cpp*"):
+        copy(item,dest/"cpu"/item.name)
     with zipfile.ZipFile(py) as z:
         z.extractall(dest/"python")
     for dll in ["msvcp140.dll","vcomp140.dll","vcruntime140.dll","vcruntime140_1.dll"]:
@@ -77,8 +77,19 @@ with tempfile.TemporaryDirectory(dir=tools) as tmp:
     dirs=sorted((p.relative_to(stage) for p in stage.rglob("*") if p.is_dir()), key=lambda p:len(p.parts),reverse=True)
     manifest=Path(tmp)/"remove.nsh"
     manifest.write_text("".join(f'Delete "$INSTDIR\\{p}"\n' for p in files)+"".join(f'RMDir "$INSTDIR\\{p}"\n' for p in dirs),encoding="utf-8-sig")
+    if web:
+        # Use Lite's uninstall manifest for files restored from pinned ZIPs.
+        with (Path(tmp)/"speech.nsh").open("w",encoding="utf-8-sig") as out:
+            for file in files:
+                if not file.is_relative_to("resources/app/.runtime"):
+                    continue
+                rel = file.relative_to("resources/app/.runtime")
+                if rel.parts[0].startswith("vosk-model-small-"):
+                    print(f'  SetOutPath "$INSTDIR\\{file.parent}"',file=out)
+                    print(f'  CopyFiles /SILENT "$PLUGINSDIR\\{rel}" "$OUTDIR"',file=out)
+                    print('  IfErrors webFailed',file=out)
     print("Compiling",len(files),"files",flush=True)
-    subprocess.run([compiler,"/V2",*(["/DLITE"] if lite else []),f"/DVERSION={version}",f"/DSTAGE={stage}",f"/DREMOVE={manifest}",f"/DOUTPUT={release/name}",base/"installer.nsi"],cwd=base,check=True)
+    subprocess.run([compiler,"/V2",*([f"/DWEB={tmp}"] if web else []),*(["/DLITE"] if lite else []),f"/DVERSION={version}",f"/DSTAGE={stage}",f"/DREMOVE={manifest}",f"/DOUTPUT={release/name}",base/"installer.nsi"],cwd=base,check=True)
 with (release/name).open("rb") as f:
     digest=hashlib.file_digest(f,"sha256").hexdigest()
 (release/(name+".sha256")).write_text(digest+"  "+name+"\n")

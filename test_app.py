@@ -11,6 +11,27 @@ import engine
 
 
 class AppTests(unittest.TestCase):
+    def test_bilingual(self):
+        self.assertEqual(engine.best_text([{"text":"yes","result":[{"conf":0.4}]},{"text":"हाँ","result":[{"conf":0.99}]}]),"हाँ")
+
+    def test_cleanup(self):
+        np=engine.np
+        f=engine.AudioFilter()
+        tone=np.random.default_rng(42).integers(-5000,5000,1600,dtype=np.int16)
+        f.process("system",tone)
+        self.assertLess(np.max(np.abs(f.process("mic",tone//2))),3)
+        self.assertLess(np.max(f.process("mic",np.full(1600,30))),10)
+
+    def test_fallback(self):
+        data=dict(id="f",cloud=True,key="mock",fallback=True,action="answer",
+                  title="Example",transcript="Hello",context="",question="Hi?")
+        with patch.object(engine,"nvidia_answer",side_effect=TimeoutError), patch.object(engine,"emit") as emit, patch.object(engine,"llm") as model:
+            model.create_chat_completion.return_value=[{"choices":[{"delta":{"content":"Hello"}}]}]
+            engine.generate(data,threading.Event())
+            emit.assert_any_call("fallback",id="f")
+            emit.assert_any_call("token",id="f",text="Hello")
+            self.assertEqual(sum(c.args==("done",) for c in emit.call_args_list),1)
+
     def test_language_packs(self):
         for language in ("hi","es","fr","de"):
             recognizer = engine.vosk.KaldiRecognizer(engine.speech_model(language),16000)

@@ -12,7 +12,12 @@ Name "Perch ${EDITION}"
 OutFile "${OUTPUT}"
 InstallDir "$LOCALAPPDATA\Programs\Perch"
 RequestExecutionLevel user
-SetCompressor zlib
+!ifdef LITE
+SetCompressor /SOLID lzma
+!else
+SetCompressor lzma
+!endif
+SetCompressorDictSize 8
 VIProductVersion "${VERSION}.0"
 VIAddVersionKey "ProductName" "Perch ${EDITION}"
 VIAddVersionKey "FileDescription" "Perch ${EDITION} Setup"
@@ -20,8 +25,10 @@ VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "LegalCopyright" "Perch"
 !define MUI_ICON ".runtime\packaging\Perch.ico"
 !define MUI_UNICON ".runtime\packaging\Perch.ico"
-!ifdef LITE
-!define MUI_WELCOMEPAGE_TEXT "Five local speech languages are included. AI answers require internet access and your NVIDIA API key. Select NVIDIA under AI answers in Settings to enable them.$\r$\n$\r$\nQuit Perch before installing."
+!ifdef WEB
+!define MUI_WELCOMEPAGE_TEXT "Installs Perch Lite. Setup downloads and verifies five speech packs (204 MiB). Internet required unless the original ZIP archives are beside Setup. Quit Perch first."
+!else ifdef LITE
+!define MUI_WELCOMEPAGE_TEXT "Five local speech languages are included. Use NVIDIA online or download Qwen separately in Settings for offline answers. Select NVIDIA under AI answers in Settings to enable them.$\r$\n$\r$\nQuit Perch before installing."
 !else
 !define MUI_WELCOMEPAGE_TEXT "Includes five local speech languages and the Qwen answer model. NVIDIA is optional. Allow 3 GB free.$\r$\n$\r$\nQuit Perch before installing."
 !endif
@@ -54,7 +61,29 @@ FunctionEnd
 Section
   SetShellVarContext current
   SetOutPath "$INSTDIR"
+!ifdef WEB
+  InitPluginsDir
+  SetOutPath "$PLUGINSDIR"
+  File "setup.py"
+  File "web_speech.py"
+  File /r "${STAGE}\resources\app\.runtime\python\*.*"
+  DetailPrint "Preparing five speech packs (204 MB). Please wait..."
+  nsExec::ExecToLog '"$PLUGINSDIR\python.exe" -B "$PLUGINSDIR\web_speech.py" "$EXEDIR\."'
+  Pop $0
+  StrCmp $0 0 +3
+  MessageBox MB_OK "Speech pack verification failed. Check internet and disk space or use the full Lite installer." /SD IDOK
+  Abort
+  SetOutPath "$INSTDIR"
+  File /r /x "vosk-model-small-*" "${STAGE}\*.*"
+  ClearErrors
+  !include "${WEB}\speech.nsh"
+  Goto webDone
+  webFailed:
+  Abort "Could not install speech files. Check disk space."
+  webDone:
+!else
   File /r "${STAGE}\*.*"
+!endif
 !ifndef LITE
   SetOutPath "$INSTDIR\resources\app\.runtime"
   SetCompress off

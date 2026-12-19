@@ -29,11 +29,43 @@ else {
     const keyPath = path.join(app.getPath("userData"), "parakeet.key");
     const updatePath = path.join(app.getPath("userData"), "updates.key");
     const edition = fs.existsSync(path.join(__dirname,".runtime","assistant.gguf")) ? "Offline" : "Lite";
+    const extraModel=path.join(app.getPath("userData"),"assistant.gguf");
+    const hasLocal=edition==="Offline" || fs.existsSync(extraModel);
     let downloading = false;
+    // Keep the storage interface synchronous so a failed save cannot advance the UI.
+    ipcMain.on("profile", async (event, action, value) => {
+      try {
+        if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame)
+          throw Error();
+        if (action === "seal")
+          event.returnValue = (await safeStorage.encryptStringAsync(value)).toString("base64");
+        else if (action === "open")
+          event.returnValue = (await safeStorage.decryptStringAsync(Buffer.from(value,"base64"))).result;
+        else throw Error();
+      } catch { event.returnValue = null; }
+    });
     ipcMain.handle("manage", async (e, action, input = {}) => {
       if (e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame)
         throw Error("Invalid window");
       try {
+        if(action==="context" || action==="diagram"){
+          try {
+            const svc=require("./services.cjs");
+            return {text:await (action==="context" ? svc.publicPage(input.url) : svc.describePreview(input.image))};
+          } catch {
+            return {error:action==="context" ? "Use a direct public HTTPS page without redirects or paste the text." :
+              "Start local Ollama with gemma3:4b installed and try again."};
+          }
+        }
+        if(action==="model" && edition==="Lite" && !hasLocal){
+          if(downloading) return {message:"Another download is in progress."};
+          downloading=true;
+          try {
+            await require("./services.cjs").downloadModel(app.getPath("userData"));
+            return {message:"Qwen verified. Quit and reopen Perch to enable local answers."};
+          } catch { return {error:"Could not download or verify Qwen. Check network and disk space."}; }
+          finally {downloading=false;}
+        }
         if (action === "sync") {
           const choice = await dialog.showOpenDialog(win, {title:"Choose your private Perch sync folder", properties:["openDirectory","createDirectory"]});
           if (choice.canceled) return {};
@@ -131,7 +163,7 @@ else {
       autoHideMenuBar: true,
       webPreferences: {
         preload: path.join(__dirname, "preload.cjs"),
-        additionalArguments: fs.existsSync(path.join(__dirname, ".runtime", "assistant.gguf")) ? [] : ["--perch-lite"],
+        additionalArguments: [...(!app.isPackaged && process.argv.some(a=>/(smoke|hardware)\.cjs$/.test(a))?["--perch-testing"]:[]),...(hasLocal ? [] : ["--perch-lite"])],
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,
@@ -208,7 +240,7 @@ else {
         bird.setPosition(x - 30, y - 30);
       }
     });
-    let callKeys = false;
+    let callKeys = false, panelWidth=748;
     const bindings = {
       "Control+Enter": "ask", "Control+Shift+Enter": "screen",
       "Control+Alt+Enter": "screen", "Control+Shift+Space": "chat",
@@ -286,13 +318,26 @@ else {
       win.setContentProtection(true);
       if (previousBounds) moveShortcuts(true);
     });
+    // Windows can drop WS_EX_TOPMOST as the transparent window changes size.
+    let pinTimer;
+    function ensurePinned() {
+      clearTimeout(pinTimer);
+      pinTimer=setTimeout(()=>{
+        if (previousBounds && !win.isDestroyed() && win.isVisible() && !win.isAlwaysOnTop()) {
+          win.setAlwaysOnTop(false);
+          win.setAlwaysOnTop(true,"screen-saver");
+        }
+      },350);
+    }
+    win.on("resize",ensurePinned);
+    win.on("show",ensurePinned);
     function compact(value) {
       if (!previousBounds) return;
       if (value && !fullBounds) fullBounds = win.getBounds();
       const b = fullBounds;
       if (!b) return;
       const a = screen.getDisplayMatching(win.getBounds()).workArea;
-      const width = value ? Math.min(748, a.width) : b.width,
+      const width = value ? Math.min(panelWidth, a.width) : b.width,
         height = value === "bar" ? 92 : value ? Math.min(530, a.height) : b.height;
       const pos = win.getBounds();
       win.setMinimumSize(value ? 610 : 760, value ? 92 : 540);
@@ -324,6 +369,7 @@ else {
         previousBounds = undefined;
       }
       win.setAlwaysOnTop(enabled, "screen-saver");
+      ensurePinned();
       moveShortcuts(enabled);
     }
     win.setMenu(null);
@@ -335,8 +381,11 @@ else {
     const python = app.isPackaged
       ? path.join(__dirname, ".runtime", "python", "python.exe")
       : "python";
+    let snapshot, restarts=0;
+    function startWorker(){
     worker = spawn(python, ["-B", "-u", "engine.py"], {
       cwd: __dirname,
+      env:{...process.env,PERCH_EXTRA_MODEL:edition==="Lite" && hasLocal ? extraModel : ""},
       windowsHide: true,
       stdio: ["pipe", "pipe", "inherit"],
     });
@@ -346,6 +395,8 @@ else {
       ready = false;
       if (!bird.isDestroyed()) bird.webContents.send("sources", []);
       emit({ type: "offline" });
+      if(!quitting && !win.isDestroyed() && restarts++ < 2)
+        setTimeout(()=>{if(!quitting && !win.isDestroyed()) startWorker();},1500);
     });
     const listening = new Set();
     readline.createInterface({ input: worker.stdout }).on("line", (line) => {
@@ -370,12 +421,17 @@ else {
         console.warn("Unexpected worker output");
       }
     });
+    }
+    startWorker();
     const send = (data) => {
       if (worker.stdin.writable)
         worker.stdin.write(JSON.stringify(data) + "\n");
       else emit({ type: "offline" });
     };
-    win.webContents.on("render-process-gone", () => worker.kill());
+    win.webContents.on("render-process-gone", () => {
+      worker.kill();
+      if(!quitting && restarts<2) { overlay(false); win.reload(); }
+    });
     win.webContents.on("did-start-loading", () => {
       stopAudio();
       send({ type: "cancel" });
@@ -415,6 +471,12 @@ else {
           break;
         }
         case "pin":
+          panelWidth=[748,900,1050].includes(data.panel)?data.panel:748;
+          for(const k of Object.keys(bindings)) if(bindings[k]==="ask"){
+            globalShortcut.unregister(k);
+            delete bindings[k];
+          }
+          bindings["Control+"+(["J","K"].includes(data.shortcut)?data.shortcut:"Enter")]="ask";
           callKeys = !!data.shortcuts;
           overlay(!!data.value);
           break;
@@ -432,13 +494,22 @@ else {
             send({ type: "import", path: result.filePaths[0], job:data.job });
           break;
         }
+        case "release-screen":
+          if(snapshot?.capture===data.capture) snapshot=null;
+          break;
+        case "crop":
         case "screen": {
           try {
             const display = screen.getDisplayNearestPoint(
               screen.getCursorScreenPoint(),
             );
             let source;
-            for (let attempt=0; attempt<2; attempt++) {
+            if(data.type==="crop"){
+              if(!snapshot || snapshot.id!==data.id) throw Error("Capture again to select a region.");
+              const {width,height}=snapshot.image.getSize();
+              const [x,y,w,h]=data.region;
+              source={thumbnail:snapshot.image.crop({x:Math.floor(x*width),y:Math.floor(y*height),width:Math.floor(w*width),height:Math.floor(h*height)})};
+            } else for (let attempt=0; attempt<2; attempt++) {
               const sources = await desktopCapturer.getSources({
                 types: ["screen"],
                 thumbnailSize: { width: 1920, height: 1080 },
@@ -449,6 +520,9 @@ else {
             }
             if (!source || source.thumbnail.isEmpty())
               throw Error("No screen image available");
+            const capture=require("node:crypto").randomUUID();
+            snapshot={id:data.id,image:source.thumbnail,capture};
+            setTimeout(()=>{if(snapshot?.capture===capture) snapshot=null;},60000).unref();
             const ocr = execFile(
               "powershell.exe",
               [
@@ -460,7 +534,7 @@ else {
               { windowsHide: true, timeout: 20000 },
               (err, text) => {
                 emit({
-                  type: "ocr",
+                  type: "ocr", capture,
                   id: data.id,
                   preview: source.thumbnail.resize({width:720}).toJPEG(72).toString("base64"),
                   text: err ? "" : text.trim(),
@@ -518,7 +592,7 @@ else {
           let key = "";
           if (data.cloud === true) {
             try { key = await savedKey(); } catch {}
-            if (!key) {
+            if (!key && !data.fallback) {
               emit({type:"error", message:"Save your NVIDIA key in Settings before requesting answers."});
               emit({type:"done", id:data.id, cancelled:true});
               break;

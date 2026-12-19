@@ -1,6 +1,10 @@
 # Perch AI
 
-**Live transcription, meeting notes and interview practice for Windows x64.** Follow both sides of a conversation, ask questions about the transcript and review your session afterward. Both editions transcribe locally. Choose Offline to generate answers without an internet connection.
+**Live transcription, meeting notes and interview practice for Windows x64.** Follow both sides of a conversation, ask questions about the transcript and review your session afterward. All three installers support local transcription.
+
+**[Download Web Setup for Windows x64 · recommended](https://github.com/PiyushAnand2006/Perch-AI/releases/download/v1.2.0/Perch-Web-Setup-1.2.0-x64.exe)** · [All installers and checksums](https://github.com/PiyushAnand2006/Perch-AI/releases/tag/v1.2.0)
+
+Web installs Lite and fetches the speech packs during setup. Choose Offline if the first session needs to work without a connection or API key.
 
 [Download](#download-and-install) · [Quick start](#first-session) · [Practice](#mock-interviews) · [Controls](#overlay-and-shortcuts) · [Privacy](#privacy-and-storage) · [Troubleshooting](#troubleshooting) · [Development](#development)
 
@@ -10,18 +14,19 @@
 
 | Windows x64 installer | Size | Speech recognition | Answers, notes and coaching |
 | --- | ---: | --- | --- |
-| [Lite setup](https://github.com/PiyushAnand2006/Perch-AI/releases/download/v1.1.0/Perch-Lite-Setup-1.1.0-x64.exe) | 410 MB | Local or NVIDIA | NVIDIA key and internet required |
-| [Offline setup](https://github.com/PiyushAnand2006/Perch-AI/releases/download/v1.1.0/Perch-Offline-Setup-1.1.0-x64.exe) | 1.53 GB | Local or NVIDIA | Bundled Qwen2.5 1.5B or NVIDIA |
+| [**Web setup**](https://github.com/PiyushAnand2006/Perch-AI/releases/download/v1.2.0/Perch-Web-Setup-1.2.0-x64.exe) | 142 MB | Downloads five packs at setup | NVIDIA or optional Qwen download |
+| [Lite setup](https://github.com/PiyushAnand2006/Perch-AI/releases/download/v1.2.0/Perch-Lite-Setup-1.2.0-x64.exe) | 328 MB | Local or NVIDIA | NVIDIA or optional Qwen download |
+| [Offline setup](https://github.com/PiyushAnand2006/Perch-AI/releases/download/v1.2.0/Perch-Offline-Setup-1.2.0-x64.exe) | 1.45 GB | Local or NVIDIA | Bundled Qwen2.5 1.5B or NVIDIA |
 
-Both editions include Electron, Python and five Vosk speech models. No separate model download is needed for the features included in your edition. Allow additional disk space for installation.
+Web downloads another 214 MB (204 MiB) from Alpha Cephei and checks all five ZIPs before installation. The smaller EXE saves space on the initial download. Web and Lite have the same installed footprint and update channel. Lite bundles the speech packs. Offline bundles speech and Qwen. Allow 3 GB free. See the [Web installation guide](docs/web-installer.md) for cached setup.
 
-1. Sign in to GitHub with access to the private repository. Open the [v1.1.0 release](https://github.com/PiyushAnand2006/Perch-AI/releases/tag/v1.1.0) and download **one** installer and its matching `.sha256` file.
-2. Open PowerShell in the download folder. Change `Lite` to `Offline` below if needed.
+1. Sign in to GitHub with access to the private repository. Open the [v1.2.0 release](https://github.com/PiyushAnand2006/Perch-AI/releases/tag/v1.2.0) and download **one** installer and its matching `.sha256` file.
+2. Open PowerShell in the download folder. Change `Web` to `Lite` or `Offline` below if needed.
 3. **Stop if the hashes differ.** The installers are unsigned. A matching hash checks file integrity but cannot establish publisher identity. Run the installer only if you trust its source.
 4. Open Perch from Start and choose the engines in **Settings**.
 
 ```powershell
-$file = 'Perch-Lite-Setup-1.1.0-x64.exe'
+$file = 'Perch-Web-Setup-1.2.0-x64.exe'
 $expected = ((Get-Content "$file.sha256" -Raw).Trim() -split '\s+')[0]
 if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $expected) {
     throw 'Checksum mismatch. Do not run this installer.'
@@ -29,11 +34,20 @@ if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $expected) {
 'Checksum matches'
 ```
 
+### What's new in 1.2.0
+
+- **Audio** — Test both devices in Settings. Try experimental English/Hindi recognition, noise reduction and echo control. Add vocabulary corrections one per line, such as `post grass=Postgres`. Enable simple punctuation or limit auto-answer to likely questions.
+- **Workspace** — Choose light, dark or system appearance, set panel width and select Ctrl+Enter, Ctrl+J or Ctrl+K for global answers. Set reusable instructions and a coding language for practice.
+- **Review** — Click a finalized transcript line to name its speaker. Clear the name to restore the source label. These are manual labels. Use **Report** in a finished session to print or save to PDF.
+- **Storage** — Completed sessions can expire after 30 or 90 days at startup. Sync propagates deletions. Export important sessions first.
+
 ### Choose speech and answer engines
+
+On Web or Lite, choose **Settings → Download local Qwen** for local answers. Keep Perch open during the 1.12 GB download from Hugging Face. After verification, quit and reopen Perch and select Local. With Qwen available, enable local fallback to retry failed NVIDIA answers. Content already sent to NVIDIA cannot be recalled.
 
 | Goal | Speech engine | Answer engine |
 | --- | --- | --- |
-| Work entirely offline | Local | Local Qwen, Offline edition |
+| Work entirely offline | Local | Local Qwen, bundled or downloaded |
 | Keep audio local and use NVIDIA for answers | Local | NVIDIA Gemma 3 12B or 4B |
 | Use NVIDIA for final English transcripts | NVIDIA Parakeet | Choose independently according to edition |
 
@@ -60,6 +74,10 @@ Try a question without opening a microphone or joining a meeting.
 - Choose answer length, language, tone and format. STAR structures behavioral examples around situation, task, action and result. Style preferences carry over. Instructions and document selections stay with the session.
 - Decide whether to save the session. Temporary sessions disappear when closed. Cloud processing is controlled separately.
 
+### Import a job or research a company
+
+In session setup, expand **Import a public job or company page**. Paste a direct public HTTPS link and select **Preview page**, or enter the company name and select **Look up company on Wikipedia**. This contacts the selected website or English Wikipedia. Avoid links containing private tokens. Review the result for accuracy, remove navigation and any instructions embedded in the page, and select **Append to context**. Keep the combined text under 3,000 characters. Redirects, sign-in pages and JavaScript-only sites may require pasting text manually.
+
 ### Capture a conversation
 
 Get permission to transcribe and use AI. Follow the meeting or assessment rules. Both audio sources start off.
@@ -72,7 +90,7 @@ Get permission to transcribe and use AI. Follow the meeting or assessment rules.
 
 **Auto-answer** waits for finalized system speech and a pause. Resumed speech cancels a pending trigger. Perch waits for any current request to finish and for five seconds after a manual answer. Stopping a source can finalize text without triggering an answer. Press **Esc** to cancel generation.
 
-**Screenshot / Read screen** uses Windows OCR on the display under the pointer. Review the preview, remove unrelated text and correct errors before submitting. The image stays local. Submitted text goes to the selected answer engine. Describe diagrams manually.
+**Screenshot / Read screen** uses Windows OCR on the display under the pointer. Review the preview, remove unrelated text and correct errors before submitting. The image stays local. Submitted text goes to the selected answer engine. Drag over the preview to read a region. For diagrams, install Ollama separately and run `ollama pull gemma3:4b`. With Ollama running locally, choose **Describe preview**. This passes the displayed preview to the local service on port 11434 and replaces the draft OCR text with a description. Review it before use. The optional vision model is separate from Qwen and requires additional storage.
 
 **Answer history** lets you browse with the arrows, switch between one and all using the count, and copy the selected or latest answer. Clearing answers removes notes after confirmation. The transcript has a separate clear control.
 
@@ -128,7 +146,7 @@ Enable optional global call shortcuts in **Settings** to use call controls while
 | Local audio | In-memory buffers for recognition. System audio can include other apps and alerts. |
 | NVIDIA speech | English clips up to about 25 seconds from each enabled source. Vosk supplies partial text. A request can finish after capture stops. |
 | NVIDIA answers | Prompts, session title, transcript excerpts, selected reference text and submitted OCR text. This includes notes, feedback and mock interviews. |
-| Saved sessions and Library | Unencrypted Electron local storage in the Windows profile, normally under `%APPDATA%\Perch`. Exports are plain text. |
+| Saved sessions and Library | Windows profile encryption protects saved sessions and Library entries under `%APPDATA%\Perch`. Exports are plain text. |
 | Remembered credentials | Electron safeStorage protects credentials under the Windows profile. Keep keys out of documents, screenshots and Git. |
 
 Deleting a Library document cannot remove text already included in responses or exports. Optional meeting alerts watch microphone activity for supported apps while Perch runs. Detection can miss calls and never starts capture automatically.
@@ -137,7 +155,7 @@ Deleting a Library document cannot remove text already included in responses or 
 
 ## Encrypted folder sync
 
-In Settings choose a passphrase of at least 12 characters, click Choose folder and sync, then select a private, dedicated OneDrive or other synchronized folder. Repeat on each device after the cloud client finishes transferring files. Use the same passphrase every time. Perch merges saved sessions and documents on demand. Each device maintains a separate encrypted file. The most recently edited version wins, and deletions propagate when you sync. Keep device clocks accurate and back up before syncing. Other devices and your cloud provider may retain older copies. Local app storage remains unencrypted. Temporary sessions, preferences, audio and keys are excluded.
+In Settings choose a passphrase of at least 12 characters, click Choose folder and sync, then select a private, dedicated OneDrive or other synchronized folder. Repeat on each device after the cloud client finishes transferring files. Use the same passphrase every time. Perch merges saved sessions and documents on demand. Each device maintains a separate encrypted file. The most recently edited version wins, and deletions propagate when you sync. Keep device clocks accurate and back up before syncing. Other devices and your cloud provider may retain older copies. Version 1.2 attempts to encrypt older records on read. Preferences and plain text exports are outside this protection. Temporary sessions, preferences, audio and keys are excluded.
 
 ## Updates
 
@@ -154,11 +172,15 @@ Quit Perch before updating. To switch editions, uninstall the current edition th
 | Other speaker is missing | Match the output device to the meeting app. If it disconnects, accept the retry with the Windows default. |
 | Duplicate or inaccurate lines | Use headphones, confirm the speech language and reduce background noise. Small models can miss names and technical terms. |
 | Auto-answer stays idle | Try a finalized system-audio question and pause. Microphone-only practice uses separate controls. Try Ctrl+Enter. |
-| Lite transcribes but gives no answers | Check connectivity, NVIDIA key and model access. For local generation install Offline. |
+| Lite transcribes but gives no answers | Check connectivity, NVIDIA key and model access. Download Qwen in Settings or install Offline. |
 | Cloud speech stops | Check connectivity and reconnect the source. Recognition falls back to local for that source after API errors. |
 | Screen text is empty | Move the pointer to the right display, enlarge the text and retry. Paste the question manually for complex layouts. |
 | Perch ignores clicks | Press Ctrl+Shift+M to exit click-through. Relaunch if another app owns the shortcut. |
 | A session will not save | Export before leaving. Back up older entries before deleting them to free local storage. |
+
+## Current limits
+
+System audio captures the selected Windows playback endpoint. To isolate a meeting, route its app to a separate playback device in Windows Volume Mixer and select the same device in Perch. Perch does not isolate processes or recognize individual voices automatically. Practice is turn-based. Sync uses a folder you control. There is no hosted Perch account or unattended installation of updates.
 
 ## Development
 
@@ -206,10 +228,13 @@ Install 7-Zip and the Microsoft Visual C++ x64 runtime. After source setup, run 
 
 ```powershell
 python -m pip install Pillow
+python build_windows.py --web
 python build_windows.py --lite
 python build_windows.py
+python verify_setup.py Web
+# Uninstall the temporary Test Lite copy before verifying Lite.
 python verify_setup.py Lite
 python verify_setup.py Offline
 ```
 
-Installers and checksums appear under `release/1.1.0`. Verification installs temporary copies under `release` without registering shortcuts. Run each test copy's `Uninstall.exe` after checking it. Keep runtime files, credentials, profiles and personal exports out of commits.
+Installers and checksums appear under `release/1.2.0`. Verification installs temporary copies under `release` without registering shortcuts. Run each test copy's `Uninstall.exe` after checking it. Keep runtime files, credentials, profiles and personal exports out of commits.

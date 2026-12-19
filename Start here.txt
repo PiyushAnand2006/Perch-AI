@@ -1,10 +1,14 @@
 Perch Desktop | Windows x64
 
 Run the installer with your normal Windows account. Allow 3 GB of free disk space.
-Open Perch from Start or your desktop. No separate Python, Node or model download is required.
+Open Perch from Start or your desktop. Python and Electron are included. Web downloads speech during setup.
 Start a session and enable microphone or system audio when you are ready.
-Choose one installer. Both include English, Hindi, Spanish, French and German speech.
-Lite needs a key for AI answers. Offline includes Qwen for local answers.
+Choose Web (recommended), Lite or Offline. All install five speech languages.
+Web needs internet during setup. Lite and Offline bundle all speech packs.
+Click a transcript line to identify its speaker. Use public HTTPS links for context.
+Optional diagram descriptions require a separate local Ollama with gemma3:4b.
+Lite uses NVIDIA or an optional verified Qwen download. Offline includes Qwen.
+Saved sessions and Library items use Windows profile encryption. Exports are plain text.
 In Settings keep Speech engine on Local, choose NVIDIA under AI answers,
 paste your NVIDIA key and save. NVIDIA receives question text, transcript excerpts
 and selected references for answers. Only the separate NVIDIA speech setting

@@ -5,13 +5,13 @@ import hashlib, json, os, subprocess, sys
 base = Path(__file__).resolve().parent
 release = base / "release" / json.loads((base/"package.json").read_text())["version"]
 edition = sys.argv[1]
-assert edition in ("Offline", "Lite")
+assert edition in ("Offline", "Lite", "Web")
 installer = next(release.glob(f"Perch-{edition}-Setup-*-x64.exe"))
-folder = release / ("Test " + edition)
+folder = release / ("Test " + ("Lite" if edition=="Web" else edition))
 assert not folder.exists(), "Test directory is already in use"
 with installer.open("rb") as f:
     assert hashlib.file_digest(f,"sha256").hexdigest() == installer.with_suffix(".exe.sha256").read_text().split()[0]
-subprocess.run([installer, "/S", "/VERIFYONLY", "/D="+str(folder)], check=True, timeout=300)
+subprocess.run([installer, "/S", "/VERIFYONLY", "/D="+str(folder)], check=True, timeout=1200 if edition == "Web" else 300)
 root = folder / "resources/app"
 runtime = root / ".runtime"
 assert (folder / "Perch.exe").is_file() and (folder / "Uninstall.exe").is_file()

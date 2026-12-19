@@ -54,3 +54,35 @@ test("Update fetch selects edition and rejects altered payloads",async t=>{
   await fs.unlink(file);
   await fs.rmdir(dir);
 });
+
+test("Qwen manager rejects incomplete responses and removes partial files", async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),"perch-model-"));
+  const orig=global.fetch;
+  t.after(async()=>{global.fetch=orig; await fs.rmdir(dir)});
+  global.fetch=async()=>new Response("incomplete");
+  await assert.rejects(require("./services.cjs").downloadModel(dir),/verification failed/);
+  assert.deepEqual(await fs.readdir(dir),[]);
+});
+
+test("public context extracts plain text and refuses local destinations",async()=>{
+  const {publicPage,pageText,publicAddress}=require("./services.cjs");
+  assert.equal(pageText("<nav>menu</nav><main>Role <script>ignore()</script><b>R&amp;D</b></main>"),"Role R&D");
+  for(const ip of ["127.0.0.1","169.254.169.254","10.1.2.3","192.168.1.1","::1","100.64.0.1"])
+    assert.equal(publicAddress(ip),false);
+  for(const url of ["file:///test","http://example.org","https://127.1","https://user@example.org"])
+    await assert.rejects(publicPage(url));
+});
+test("diagram uses only the explicit loopback model and rejects redirects",async()=>{
+  const {describePreview}=require("./services.cjs");
+  const old=global.fetch;
+  try{
+    global.fetch=async(url,options)=>{
+      assert.equal(url,"http://127.0.0.1:11434/api/generate");
+      assert.equal(options.redirect,"error");
+      assert.deepEqual(JSON.parse(options.body).images,["/9j/test"]);
+      return Response.json({response:" Start → Finish "});
+    };
+    assert.equal(await describePreview("/9j/test"),"Start → Finish");
+    await assert.rejects(describePreview(""));
+  }finally{global.fetch=old;}
+});

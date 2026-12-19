@@ -34,6 +34,23 @@ def download(name, url, digest):
     return target
 
 
+def restore_speech():
+    if not (root / "vosk-model-small-en-us-0.15/am/final.mdl").exists():
+        archive = download(
+            "speech.zip",
+            "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip",
+            "30F26242C4EB449F948E42CB302DD7A686CB29A3423A8367F99FF41780942498",
+        )
+        with zipfile.ZipFile(archive) as z:
+            z.extractall(root)
+    for tag, digest in LANGUAGE_PACKS.items():
+        name = "vosk-model-small-" + tag
+        if not (root / name / "am/final.mdl").exists():
+            archive = download(name + ".zip", f"https://alphacephei.com/vosk/models/{name}.zip", digest)
+            with zipfile.ZipFile(archive) as z:
+                z.extractall(root)
+
+
 def setup():
     if (
         sys.platform != "win32"
@@ -80,20 +97,7 @@ def setup():
         )
         with zipfile.ZipFile(archive) as z:
             z.extractall(root / "electron")
-    if not (root / "vosk-model-small-en-us-0.15/am/final.mdl").exists():
-        archive = download(
-            "speech.zip",
-            "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip",
-            "30F26242C4EB449F948E42CB302DD7A686CB29A3423A8367F99FF41780942498",
-        )
-        with zipfile.ZipFile(archive) as z:
-            z.extractall(root)
-    for tag, digest in LANGUAGE_PACKS.items():
-        name = "vosk-model-small-" + tag
-        if not (root / name / "am/final.mdl").exists():
-            archive = download(name + ".zip", f"https://alphacephei.com/vosk/models/{name}.zip", digest)
-            with zipfile.ZipFile(archive) as z:
-                z.extractall(root)
+    restore_speech()
     download(
         "assistant.gguf",
         "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf",

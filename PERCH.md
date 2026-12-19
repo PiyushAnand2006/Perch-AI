@@ -1,6 +1,6 @@
 # Perch for Windows
 
-For Windows x64, install **Perch Lite** for local transcription and NVIDIA answers, or **Perch Offline** for bundled local answers and optional NVIDIA support. Both include Python, Electron and Vosk. Install one edition at a time. Quit before upgrading and uninstall before switching editions. Your user profile is retained.
+For Windows x64, start with [Web setup](README.md#download-and-install) to download speech during setup. For bundled speech, install **Perch Lite** for local transcription and NVIDIA answers, or **Perch Offline** for bundled local answers and optional NVIDIA support. All include Python, Electron and Vosk. Lite can download Qwen separately in Settings. Install one edition at a time. Quit before upgrading and uninstall before switching editions. Your user profile is retained.
 
 The **Start Perch.cmd** development launcher uses Python 3.12 from PATH. Perch is independent of the ParakeetAI installation and account.
 
@@ -10,8 +10,12 @@ The **Start Perch.cmd** development launcher uses Python 3.12 from PATH. Perch i
 2. Choose **New session** for an interview or meeting, or **Mock interview** for spoken practice. Enter a role, add context and select relevant documents. Turn off saving for a temporary session.
 3. With participants' permission, turn on **Microphone** for your voice and **System audio** for the other side. The latter hears all audio on the chosen output, including other apps. Headphones help keep voices separate. Both sources start off. You can test without audio by adding a line as Other.
 4. **Auto-answer** waits for finalized system speech and a short pause. It waits for an active request to finish and for five seconds after a manual answer. Resumed system speech cancels a pending trigger. Stopping a source saves the last words without treating that forced stop as a question. Use **Answer** or Ctrl+Enter to ask directly. Esc stops generation. In a mock interview, add your response, then choose **Get feedback** or **Next question**.
-5. **Read screen** uses Windows OCR on the screen containing the pointer, including visible app windows. Review the extracted text before asking. It does not analyze diagrams. Live sessions open in an always-on-top overlay. **Overlay** switches between this layout and the regular window. **Opacity** changes appearance only. Perch asks Windows to exclude the app window from supported screen captures in both layouts. Verify the actual sharing preview before relying on this. Other capture paths, separate system dialogs and notifications may be visible.
+5. **Read screen** uses Windows OCR on the screen containing the pointer, including visible app windows. Review the extracted text before asking. Optional diagram descriptions require a separate local Ollama with gemma3:4b. Live sessions open in an always-on-top overlay. **Overlay** switches between this layout and the regular window. **Opacity** changes appearance only. Perch asks Windows to exclude the app window from supported screen captures in both layouts. Verify the actual sharing preview before relying on this. Other capture paths, separate system dialogs and notifications may be visible.
 6. **End session** opens review. Generate notes, ask follow-ups, or export a text copy. Temporary sessions disappear when closed. Search the dashboard by role or company. Under **Active calls**, edit setup without losing the transcript or resume with audio off. Under **Past calls**, open a saved review.
+
+## Version 1.2.0
+
+See [new features and usage](README.md#whats-new-in-120).
 
 ## Version 1.1.0
 
@@ -47,7 +51,7 @@ With NVIDIA speech enabled, Vosk still supplies partial text and detects pauses.
 ## Data and limits
 
 - Small Vosk models and Qwen2.5 1.5B run on the CPU. Local mode requires no API keys. Verify generated statements. Speech accuracy depends on accent, audio quality and vocabulary. The assistant uses excerpts of context and recent transcript text. Long calls can have incomplete summaries.
-- Perch keeps audio buffers in memory. Saved transcripts, prompts, answers, document text and preferences use unencrypted Electron local storage in the Windows user profile, normally under %APPDATA%\Perch. Removing a document does not remove references in prior generated answers. Export important sessions before clearing data. If storage fills up, export before leaving.
+- Perch keeps audio buffers in memory. Saved sessions and documents use Windows profile encryption. Preferences use local storage in the Windows user profile, normally under %APPDATA%\Perch. Removing a document does not remove references in prior generated answers. Export important sessions before clearing data. If storage fills up, export before leaving.
 - Meeting alerts are optional and work while Perch is running. They use Windows microphone activity for selected browsers and meeting apps. They can miss calls. Detection never starts capture.
 - This is a standalone implementation of the main workflows. It does not include cloud login, subscription handling, the vendor's models, online job scraping, native echo cancellation or unattended installation of unsigned updates.
 
@@ -57,7 +61,7 @@ Start a mock interview, use headphones and enable Hands-free and the microphone.
 
 ## Encrypted folder sync
 
-In Settings choose a passphrase of at least 12 characters, click Choose folder and sync, then select a private, dedicated OneDrive or other synchronized folder. Repeat on each device after the cloud client finishes transferring files. Use the same passphrase every time. Perch merges saved sessions and documents on demand. Each device maintains a separate encrypted file. The most recently edited version wins, and deletions propagate when you sync. Keep device clocks accurate and back up before syncing. Other devices and your cloud provider may retain older copies. Local app storage remains unencrypted. Temporary sessions, preferences, audio and keys are excluded.
+In Settings choose a passphrase of at least 12 characters, click Choose folder and sync, then select a private, dedicated OneDrive or other synchronized folder. Repeat on each device after the cloud client finishes transferring files. Use the same passphrase every time. Perch merges saved sessions and documents on demand. Each device maintains a separate encrypted file. The most recently edited version wins, and deletions propagate when you sync. Keep device clocks accurate and back up before syncing. Other devices and your cloud provider may retain older copies. Local sessions and documents use separate Windows profile encryption. Temporary sessions, preferences, audio and keys are excluded.
 
 ## Updates
 

@@ -25,8 +25,34 @@ const paths = {
 };
 const icon = (k) =>
   `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[k]}"/></svg>`;
-const read = (k, fallback) =>
-  JSON.parse(localStorage.getItem(k) ?? JSON.stringify(fallback));
+const privateKeys = ["sessions","documents","deleted"];
+function saveValue(k, value) {
+  let raw = JSON.stringify(value);
+  if (privateKeys.includes(k)) {
+    const sealed = window.perch.profile("seal",raw);
+    if (!sealed) throw Error("Windows encryption unavailable");
+    raw = "vault1:" + sealed;
+  }
+  localStorage.setItem(k,raw);
+}
+function read(k, fallback) {
+  const raw = localStorage.getItem(k);
+  if (raw === null) return fallback;
+  if (raw.startsWith("vault1:")) {
+    const plain = window.perch.profile("open",raw.slice(7));
+    if (!plain) {
+      view.textContent = "Could not unlock saved content. Reopen Perch using the original Windows profile.";
+      throw Error("Locked profile");
+    }
+    return JSON.parse(plain);
+  }
+  const value = JSON.parse(raw);
+  if (privateKeys.includes(k)) {
+    try { saveValue(k,value); }
+    catch { alert("Could not encrypt existing "+k+". Export and free storage before continuing."); }
+  }
+  return value;
+}
 let historyRows = read("sessions", []),
   docs = read("documents", []),
   prefs = read("preferences", {
@@ -36,7 +62,7 @@ let historyRows = read("sessions", []),
     auto: false,
     voice: true,
   });
-const languages = [["en","English"],["hi","Hindi"],["es","Spanish"],["fr","French"],["de","German"]];
+const languages = [["en","English"],["hi","Hindi"],["es","Spanish"],["fr","French"],["de","German"],["auto","English / Hindi · detect per phrase (beta)"]];
 let current,
   page,
   devices = [],
@@ -87,7 +113,7 @@ function notify(text) {
 }
 function store(key, value) {
   try {
-    localStorage.setItem(key, JSON.stringify(value));
+    saveValue(key,value);
     return true;
   } catch {
     notify("Storage full. Export your session before closing.");
@@ -155,6 +181,8 @@ function go(name = "Sessions") {
     '<button class="flat" id="import">' +
     icon("file") +
     " Add document</button>";
+  $("tools").insertAdjacentHTML("afterbegin", '<button class="small" id="guide">Setup guide</button>');
+  $("guide").onclick=setupGuide;
   $("import").onclick = () => send({ type: "import" });
   $("body").innerHTML =
     `<section class="hero"><h2>Ready for your next call?</h2><p>Get live transcripts and answer suggestions, or practice with a mock interviewer.</p>
@@ -255,6 +283,8 @@ function library() {
   $("tools").innerHTML =
     '<button id="paste">Paste text</button><button id="import" class="primary">Import file</button>';
   $("paste").onclick = () => editDocument({ id: uuid(), name: "", text: "" });
+  $("tools").insertAdjacentHTML("afterbegin", '<button class="small" id="guide">Setup guide</button>');
+  $("guide").onclick=setupGuide;
   $("import").onclick = () => send({ type: "import" });
   $("body").innerHTML =
     "<p>Add a résumé, job description or reference. Select documents when creating a session.</p>" +
@@ -323,15 +353,30 @@ function settings() {
     <p class="hint">Local keeps audio on this PC. NVIDIA Parakeet sends speech clips to NVIDIA for final text.</p>
     ${select("speechLanguage","Speech language",languages,prefs.speechLanguage || "en")}
     <h2>AI answers</h2>
+    ${window.perch.localModel ? "<small>Qwen 2.5 · 1.5B installed</small>" : '<button type="button" id="getModel">Download local Qwen from Hugging Face · 1.12 GB</button>'}
     ${select("answerProvider", "Answer engine", [
-      ["local", window.perch.localModel ? "Local · Qwen" : "Off · local model not installed"],
+      ["local", window.perch.localModel ? "Local · Qwen" : "Off · download Qwen to enable local answers"],
       ["nvidia", "NVIDIA · Gemma 3 12B"],
       ["small", "NVIDIA · Gemma 3 4B"],
     ], prefs.cloudAnswers ? (prefs.smallModel ? "small" : "nvidia") : "local")}
     <p class="hint">NVIDIA answers send the question, session title, transcript excerpts and selected reference text to NVIDIA. This includes automatic answers, mock interviews and notes. Keep speech set to Local to avoid sending audio.</p>
     <label>NVIDIA API key<input id="speechKey" type="password" autocomplete="off" placeholder="nvapi-…" maxlength="518"></label>
     <div class="between"><small id="keyInfo" role="status">Checking key…</small><button class="small" type="button" id="forgetKey">Remove key</button></div>
-    <h2>Session defaults</h2>${check("auto", "Suggest answers after the other speaker pauses", prefs.auto)}
+    ${window.perch.localModel ? check("fallback","On NVIDIA answer failure, restart locally with Qwen",prefs.fallback) : ""}
+    <h2>Audio and transcript</h2>
+    <button type="button" id="audioTest">Test audio</button>
+    ${check("clean","Reduce quiet noise and speaker echo (experimental, use both devices for echo)",prefs.clean)}
+    ${check("punctuate","Add simple sentence punctuation",prefs.punctuate)}
+    <label>Vocabulary corrections · one per line<textarea id="vocabulary" maxlength="1200" placeholder="post grass=Postgres">${esc(prefs.vocabulary)}</textarea></label>
+    <h2>Session defaults</h2>
+    ${select("theme","Appearance",[["light","Light"],["dark","Dark"],["system","System"]],prefs.theme)}
+    ${select("panel","Floating panel",[["748","Standard"],["900","Wide"],["1050","Extra wide"]],prefs.panel)}
+    ${select("shortcut","Global answer key",[["Enter","Ctrl+Enter"],["J","Ctrl+J"],["K","Ctrl+K"]],prefs.shortcut)}
+    ${select("retention","Delete completed sessions on startup (sync propagates deletions)",[["0","Keep until deleted"],["30","After 30 days"],["90","After 90 days"]],prefs.retention)}
+    ${check("questions","Limit auto-answer to likely questions and requests",prefs.questions)}
+    ${select("program","Coding practice",[["","General answers"],...["Python","JavaScript","Java","C++","Go","SQL"].map(t=>[t,t])],prefs.program)}
+    <label>Reusable answer instructions<textarea maxlength="500" id="template">${esc(prefs.template)}</textarea></label>
+    ${check("auto", "Suggest answers after the other speaker pauses", prefs.auto)}
     ${check("callKeys", "Use global shortcuts during pinned calls", prefs.callKeys)}
     <p class="hint">Overrides other apps while pinned. Ctrl+Enter answers, Ctrl+Shift+Enter reads screen text, Ctrl+Shift+Space opens chat, Ctrl+H hides. Ctrl+Left/Right browses answers, Ctrl+Up/Down scrolls. Ctrl+Backspace asks to clear answers, Ctrl+Shift+Backspace asks to clear transcript.</p>
     <p class="hint">Minimize to the floating bird. Right-click it to stop audio or quit. Ctrl+Shift+H shows or hides Perch. In an overlay, Ctrl+Shift+M toggles click-through and Ctrl+Shift+Arrow moves the window. Close stops audio.</p>
@@ -340,7 +385,23 @@ function settings() {
     <p class="hint">Detection checks Windows activity for common meeting apps and browsers. It can miss meetings or flag other microphone use. No audio is recorded by detection.</p>
     <div class="actions"><button class="primary">Save settings</button></div></form>`;
   deviceFields();
+  $("audioTest").onclick=audioTest;
+  if ($("getModel")) $("getModel").onclick=async e=>{
+    const b=e.currentTarget;
+    b.disabled=true;
+    b.textContent="Downloading and verifying Qwen… Keep Perch open.";
+    const r=await window.perch.manage("model");
+    b.textContent=r.error||r.message;
+    b.disabled=!r.error;
+  };
   serviceSettings();
+  $("body").insertAdjacentHTML("beforeend",'<button class="danger" id="erase">Delete sessions and Library</button>');
+  $("erase").onclick=()=>dialog("Delete saved content?","<p>All sessions and documents will be deleted. This propagates on your next sync. Export anything needed first.</p>","Delete permanently",()=>{
+    if(!store("deleted",[...new Set([...read("deleted",[]),...historyRows.map(s=>s.id),...docs.map(d=>d.id)])])) return false;
+    localStorage.removeItem("sessions");
+    localStorage.removeItem("documents");
+    historyRows=[]; docs=[]; go();
+  });
   send({ type: "devices" });
   const field = $("speechKey");
   $("provider").onchange = () => {
@@ -377,9 +438,13 @@ function settings() {
       cloud: $("provider").value === "nvidia",
       speechLanguage: $("speechLanguage").value,
       cloudAnswers: $("answerProvider").value !== "local",
+      theme:$("theme").value, panel:Number($("panel").value),shortcut:$("shortcut").value,
+      retention:Number($("retention").value), template:$("template").value,
+      program:$("program").value,
+      vocabulary:$("vocabulary").value, fallback:!!$("fallback")?.checked,
       smallModel: $("answerProvider").value === "small",
     };
-    for (const id of ["auto", "save", "voice", "detect", "callKeys"])
+    for (const id of ["auto", "save", "voice", "detect", "callKeys", "questions", "clean", "punctuate"])
       next[id] = $(id).checked;
     const key = field.value.trim();
     const result = await window.perch.key(key ? "save" : "status", key);
@@ -390,6 +455,7 @@ function settings() {
     field.value = "";
     if (store("preferences", next)) {
       prefs = next;
+      applyTheme();
       send({ type: "detect", value: !!prefs.detect });
       notify("Settings saved");
     }
@@ -451,9 +517,9 @@ function serviceSettings() {
       if (!r.data) {message.textContent=r.error || "Sync canceled.";return;}
       const prior=["sessions","documents","deleted"].map(k=>[k,localStorage.getItem(k)]);
       try {
-        localStorage.setItem("sessions",JSON.stringify(r.data.sessions));
-        localStorage.setItem("documents",JSON.stringify(r.data.docs));
-        localStorage.setItem("deleted",JSON.stringify(r.data.deleted));
+        saveValue("sessions",r.data.sessions);
+        saveValue("documents",r.data.docs);
+        saveValue("deleted",r.data.deleted);
       } catch {
         for (const [k] of prior) localStorage.removeItem(k);
         for (const [k,v] of prior) if (v!==null) localStorage.setItem(k,v);
@@ -506,6 +572,14 @@ function setup(mode, existing) {
     5,
   )}</div>
   <label>Context<textarea id="context" maxlength="3000" placeholder="Job description, agenda or details to keep in mind"></textarea></label>
+  ${historyRows.some(h=>h.ended) ? select("prior","Include previous transcript excerpt in prompts",[["","None"],...historyRows.filter(h=>h.ended).map(h=>[h.id,h.title+" · "+date(h.start)])],existing?.prior) : ""}
+  <details><summary>Import a public job or company page</summary>
+  <label>Direct HTTPS link<input id="publicUrl" placeholder="https://example.com/careers/role"></label>
+  <button type="button" id="fetchContext" class="small">Preview page</button>
+  <button type="button" id="companyInfo" class="small">Look up company on Wikipedia</button>
+  <small>Only the URL or company name is requested. Review the text before using it.</small>
+  <textarea id="webDraft" hidden maxlength="3000"></textarea>
+  <button type="button" class="small" hidden id="useContext">Append to context</button></details>
   <button id="jobFile" type="button" class="small">Add job description or agenda from file</button>
   ${docs.length ? select("resume", "Résumé", [["", "None"], ...docs.map(d => [d.id, d.name])], existing?.resume) : ""}
   ${docs.length ? '<div><div class="between"><h3>Reference documents</h3><button type="button" id="allDocs" class="small">Select all</button><button type="button" id="noDocs" class="small">None</button></div>' + docs.map((d, i) => check("doc" + i, esc(d.name), false)).join("") + "</div>" : ""}
@@ -515,7 +589,7 @@ function setup(mode, existing) {
   <label>Answer language<input id="language" maxlength="40" value="${esc(defaults.language || "English")}"></label></div>
   ${check("star", "Use the STAR method for behavioral questions", defaults.star || defaults.style === "STAR method")}
   ${check("fillers", "Allow conversational fillers in paragraphs", defaults.fillers)}
-  <label>Answer instructions<textarea id="instructions" maxlength="500" placeholder="For example, lead with a concrete example.">${esc(existing?.instructions)}</textarea></label>
+  <label>Answer instructions<textarea id="instructions" maxlength="500" placeholder="For example, lead with a concrete example.">${esc(existing?.instructions ?? prefs.template)}</textarea></label>
   <small>Speech recognition · ${languages.find(([id])=>id===prefs.speechLanguage)?.[1] || "English"}. Change it in Settings. Answer language support varies by model. ${prefs.cloudAnswers ? "NVIDIA receives prompts and selected reference text." : ""}</small>
   ${check("auto", "Auto-answer system audio", prefs.auto)}${check("save", "Save transcript, context and answers locally", prefs.save)}
   <p class="hint">Get permission from participants before transcribing. Microphone and system audio start off. ${prefs.cloud ? "NVIDIA cloud transcription sends speech clips to NVIDIA." : "Local transcription is selected."}</p>`,
@@ -532,6 +606,7 @@ function setup(mode, existing) {
         mode: $("mode").value,
         focus: $("focus").value,
         count: Number($("count").value),
+        prior:$("prior")?.value || "",
         context: $("context").value,
         style: $("style").value,
         resume: $("resume")?.value || "",
@@ -580,6 +655,29 @@ function setup(mode, existing) {
     $("allDocs").onclick = () => docs.forEach((_,i) => { $("doc"+i).checked = true; });
     $("noDocs").onclick = () => docs.forEach((_,i) => { $("doc"+i).checked = false; });
   }
+  const webDraft=$("webDraft"), append=$("useContext");
+  for(const btn of [$("fetchContext"),$("companyInfo")]) btn.onclick=async()=>{
+    const company=$("company").value.trim();
+    const url=btn.id==="companyInfo" ? company && "https://en.wikipedia.org/wiki/"+encodeURIComponent(company.replaceAll(" ","_")) : $("publicUrl").value.trim();
+    if(!url) return notify("Enter the company name or a direct link first.");
+    append.hidden=webDraft.hidden=true;
+    const original=btn.textContent;
+    btn.textContent="Reading…";
+    $("companyInfo").disabled=$("fetchContext").disabled=true;
+    const result=await window.perch.manage("context",{url});
+    if(!webDraft.isConnected) return;
+    btn.textContent=original;
+    $("companyInfo").disabled=$("fetchContext").disabled=false;
+    if(!result.text) return notify(result.error || "Page has no readable text.");
+    webDraft.value=result.text;
+    append.hidden=webDraft.hidden=false;
+  };
+  append.onclick=()=>{
+    const context=$("context"), value=[context.value,webDraft.value].filter(Boolean).join("\n");
+    if(value.length>3000) return notify("Shorten the preview to fit 3,000 characters total.");
+    context.value=value;
+    append.hidden=webDraft.hidden=true;
+  };
   const jobFile = $("jobFile");
   jobFile.dataset.request = uuid();
   jobFile.onclick = () => send({type:"import", job:jobFile.dataset.request});
@@ -608,7 +706,7 @@ function entry(who, text, cls = "") {
   if (cls === "answer") {
     // Escape first. Only locally generated formatting tags enter the DOM.
     body = body.split("```").map((part, i) => i % 2
-      ? "<pre>" + part + "</pre>"
+      ? "<pre>" + part.replace(/\b(def|class|function|const|let|var|for|in|if|else|while|return|import|from|public|static|void|int|new|SELECT|FROM|WHERE)\b/g,"<strong>$1</strong>") + "</pre>"
       : part.replace(/^#{1,4} (.+)$/gm, "<strong>$1</strong>")
           .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
           .replace(/`([^`\n]+)`/g, "<code>$1</code>")).join("");
@@ -623,7 +721,7 @@ function answerControls(s) {
   $("nextAnswer").disabled = !!busy || index >= count - 1;
   $("showAll").textContent = answerIndex < 0 ? "All · " + count : (index + 1) + "/" + count;
   $("showAll").disabled = !!busy || !count;
-  $("copyAnswer").disabled = $("clearAnswers").disabled = !!busy || !count;
+  $("again").disabled = $("copyAnswer").disabled = $("clearAnswers").disabled = !!busy || !count;
 }
 function reviewFeedback(s) {
   const old = s.feedback || {};
@@ -712,7 +810,7 @@ function draw() {
         : "Next question · " + n + "/" + (s.count || 5);
   }
   $("lines").innerHTML =
-    s.lines.map((l) => entry(labels[l.source], l.text, l.source)).join("") +
+    s.lines.map((l) => entry(l.name || labels[l.source], l.text, l.source)).join("") +
       Object.values(partial)
         .filter(Boolean)
         .map((t) => entry("Listening", t, "partial"))
@@ -756,6 +854,7 @@ function room(s) {
     ${live && !mock ? floatingBars() : ""}
     <header><div class="row"><h1 title="${esc(s.title)}">${esc(s.title)}</h1><span id="timer"></span></div>
     <div class="toolbar">${live ? '<button id="pin" class="small active" aria-pressed="true" title="Keep Perch above other windows. Check your sharing preview before sharing.">Overlay</button><label>Opacity<input aria-label="Window opacity" id="opacity" type="range" min="50" max="100" value="100"></label>' : ""}
+    ${live?"":'<button class="small" id="reportBtn">Report</button>'}
     <button id="export" class="small">Export</button><button id="exit" class="${live ? "danger" : "primary"}">${live ? "End session" : "Back to sessions"}</button></div></header>
     ${
       live
@@ -785,12 +884,17 @@ function room(s) {
       <button class="small" id="previousAnswer" aria-label="Previous answer">←</button>
       <button class="small" id="showAll" title="Toggle all answers or latest">All</button>
       <button class="small" id="nextAnswer" aria-label="Next answer">→</button>
+      <button class="small" id="again">Retry</button>
       <button class="small" id="copyAnswer" title="Copy selected or most recent answer">Copy</button>
       <button class="small" id="clearAnswers" title="Clear answers and notes">Clear</button>
     </div>
     <div class="log" id="answers"></div><div id="progress" role="status" class="hint"></div>
     <form id="draft"><textarea aria-label="Question" id="question" placeholder="${live ? "Type a question or use the transcript…" : "Ask about this session…"}"></textarea><button id="ask" class="primary">${live ? "Answer" : "Ask"}</button></form></section></div></div>`;
   if ($("floatBars")) bindBars();
+  $("again").onclick=()=>{
+    const last=s.answers.at(answerIndex);
+    if(last) request(last.action,last.question||"");
+  };
   if (!live) $("reviewFeedback").onclick = () => reviewFeedback(s);
   function browse(index) {
     if (busy) return;
@@ -851,6 +955,19 @@ function room(s) {
       );
     else leave();
   };
+  $("lines").onclick = event=>{
+    const row=event.target.closest(".entry");
+    if(!row) return;
+    const line=s.lines[Array.from($("lines").children).indexOf(row)];
+    if(!line || line.source==="mock") return;
+    dialog("Identify speaker",'<label>Name for this line<input maxlength="48" id="lineName"></label><small>Leave empty to restore the source label.</small>',"Save",()=>{
+      line.name=$("lineName").value.trim();
+      draw();
+      persist();
+    });
+    $("lineName").value=line.name || "";
+  };
+  $("lines").title="Click a transcript line to name its speaker";
   $("clear").onclick = () =>
     dialog(
       "Clear transcript?",
@@ -863,10 +980,12 @@ function room(s) {
         draw();
       },
     );
+  if (!live) $("reportBtn").onclick=()=>dialog("Session report","<p>"+esc(stats(s))+"</p><p>Counts include typed lines labeled You. Choose Microsoft Print to PDF to save a copy.</p>","Print report",()=>printReport(s));
   $("export").onclick = () => {
     const text = [
       [s.title, s.company].filter(Boolean).join(" · "),
       date(s.start),
+      stats(s),
       transcript(),
       ...s.answers.map(
         (a) =>
@@ -918,13 +1037,13 @@ function room(s) {
   if (!live) return;
   timer = setInterval(tick, 1000);
   $("moveDisplay").onclick = () => send({type:"next-display"});
-  send({ type: "pin", value: true, shortcuts: prefs.callKeys });
+  send({ type: "pin", value: true, shortcuts: prefs.callKeys, panel:prefs.panel, shortcut:prefs.shortcut });
   if (!mock) send({ type: "compact", value: s.answers.length ? true : "bar" });
   $("pin").onclick = () => {
     const value = $("pin").classList.toggle("active");
     $("pin").setAttribute("aria-pressed", String(value));
     overlayControls(value);
-    send({ type: "pin", value, shortcuts: prefs.callKeys });
+    send({ type: "pin", value, shortcuts: prefs.callKeys, panel:prefs.panel, shortcut:prefs.shortcut });
   };
   $("opacity").value = read("opacity",100);
   $("opacity").oninput = () => send({ type: "opacity", value: Number($("opacity").value) / 100 });
@@ -977,6 +1096,7 @@ function toggle(source, device = prefs[source] || "") {
   send({
     type: "listen",
     language: prefs.cloud ? "en" : prefs.speechLanguage || "en",
+    clean: !!prefs.clean,
     cloud: !!prefs.cloud,
     source,
     ticket: audio[source],
@@ -1017,6 +1137,7 @@ function endSession() {
 }
 function addLine(source, text, forced = false) {
   if (!text.trim()) return;
+  if (source==="system") clearTimeout(autoTimer);
   current.lines.push({ source, text: text.trim() });
   persist();
   draw();
@@ -1031,6 +1152,7 @@ function addLine(source, text, forced = false) {
   if (
     source === "system" &&
     !forced &&
+    (!prefs.questions || likelyQuestion(text)) &&
     current.auto &&
     current.mode !== "Mock interview" &&
     !ending
@@ -1048,11 +1170,11 @@ function addLine(source, text, forced = false) {
   }
 }
 const transcript = () =>
-  current.lines.map((l) => labels[l.source] + ": " + l.text).join("\n");
+  current.lines.map((l) => (l.name || labels[l.source]) + ": " + l.text).join("\n");
 function request(action, question = "") {
   if (busy || ending) return;
   if (!window.perch.localModel && !prefs.cloudAnswers)
-    return notify("Enable NVIDIA answers and save your key in Settings first.");
+    return notify("Choose NVIDIA or download Qwen in Settings first.");
   expandCoach();
   const s = current;
   if (answerIndex >= 0) {
@@ -1065,6 +1187,7 @@ function request(action, question = "") {
   const resume = docs.find(d => d.id === s.resume);
   const ref = [
     s.context,
+    s.prior && historyRows.find(h=>h.id===s.prior)?.lines.slice(-6).map(l=>l.text).join("\n"),
     resume && "Résumé\n" + resume.text,
     ...docs.filter((d) => d !== resume && s.docs.includes(d.id)).map((d) => d.text),
   ].filter(Boolean);
@@ -1081,13 +1204,14 @@ function request(action, question = "") {
       : "";
   send({
     type: "generate",
+    fallback: !!prefs.fallback && window.perch.localModel,
     cloud: !!prefs.cloudAnswers,
     smallModel: !!prefs.smallModel,
     id: busy.id,
     action,
     question,
     language: s.language,
-    instructions: s.instructions,
+    instructions: [s.instructions,prefs.program && ("For coding tasks use "+prefs.program+" with fenced code, explain time and space complexity and include test cases. In mock questions ask for a solution without revealing it.")].filter(Boolean).join(" "),
     title: [s.title, s.company].filter(Boolean).join(" at "),
     style:
       action === "answer" || action === "meeting"
@@ -1130,6 +1254,7 @@ function complete() {
   draw();
 }
 window.perch.on((m) => {
+  if (testListener && m.ticket) { testListener(m); return; }
   if (m.type === "call-key") {
     if (!current || current.ended || ending || modal.open) return;
     if (m.action === "chat") {
@@ -1179,6 +1304,8 @@ window.perch.on((m) => {
     if ($("updateToken")) $("updateToken").value = "";
     return;
   }
+  if (m.type === "ready" && prefs.detect) send({type:"detect",value:true});
+  if (m.type === "ready" && !read("guided",false) && !current && !modal.open && !window.perch.testing) {store("guided",true);setupGuide();}
   if (m.type === "ready" || m.type === "offline") {
     const ok = m.type === "ready";
     $("status").textContent = ok ? "Local engine ready" : "Engine offline";
@@ -1187,7 +1314,7 @@ window.perch.on((m) => {
       for (const src in audio) delete audio[src];
       sourceState();
       cancel();
-      notify("Local engine stopped. Restart Perch to reconnect.");
+      notify("Engine interrupted. Reconnect devices when ready or restart Perch.");
     }
     return;
   }
@@ -1223,8 +1350,9 @@ window.perch.on((m) => {
   if (m.type === "ocr" && current.id === m.id && !current.ended) {
     if (modal.open || ending) return notify("Finish the current dialog and retry screen reading.");
     dialog("Review screen text",
-      '<p>The image stays on this PC. Edit the text before adding it to your draft.</p>' +
+      '<p>Drag across the preview to read a region. The image stays on this PC. Edit the text before adding it to your draft.</p>' +
       '<img id="localPreview" alt="Captured display preview">' +
+      '<button type="button" id="diagram" class="small">Describe preview with local Ollama (gemma3:4b)</button>' +
       '<label>Text to add<textarea rows="5" id="screenText"></textarea></label>',
       "Add text", () => {
         const text = $("screenText").value.trim();
@@ -1239,16 +1367,48 @@ window.perch.on((m) => {
         requestAnimationFrame(()=>draft.focus());
       });
     const preview = $("localPreview"), excerpt = $("screenText");
+    const diagram=$("diagram");
+    diagram.disabled=!m.preview;
+    diagram.onclick=async()=>{
+      diagram.disabled=true;
+      diagram.textContent="Describing locally…";
+      const result=await window.perch.manage("diagram",{image:m.preview});
+      if(!modal.open || !diagram.isConnected || !preview.hasAttribute("src")) return;
+      diagram.disabled=false;
+      diagram.textContent="Describe again";
+      if(result.error) return notify(result.error);
+      excerpt.value=result.text;
+    };
+    preview.title="Drag to read a region";
+    preview.draggable=false;
+    preview.onpointerdown=e=>{
+      if(!preview.naturalWidth || e.button!==0) return;
+      const b=preview.getBoundingClientRect();
+      const w=Math.min(b.width,b.height*preview.naturalWidth/preview.naturalHeight);
+      const h=w*preview.naturalHeight/preview.naturalWidth;
+      const point=p=>[Math.min(1,Math.max(0,(p.clientX-b.left-(b.width-w)/2)/w)),Math.min(1,Math.max(0,(p.clientY-b.top-(b.height-h)/2)/h))];
+      const [x,y]=point(e);
+      preview.setPointerCapture(e.pointerId);
+      preview.onpointerup=end=>{
+        const [u,v]=point(end);
+        if(Math.abs(x-u)<.02 || Math.abs(y-v)<.02) return;
+        modal.close();
+        send({type:"crop",id:m.id,region:[Math.min(x,u),Math.min(y,v),Math.abs(x-u),Math.abs(y-v)]});
+      };
+    };
     preview.src = "data:image/jpeg;base64," + m.preview;
     excerpt.value=m.text;
     excerpt.placeholder=m.message || "Enter the text manually";
-    modal.addEventListener("close",()=>{preview.removeAttribute("src");excerpt.value="";},{once:true});
+    modal.addEventListener("close",()=>{send({type:"release-screen",capture:m.capture});preview.removeAttribute("src");excerpt.value="";},{once:true});
     return;
   }
   if (m.source && m.ticket === audio[m.source]) {
     const src = m.source,
       btn = $(src),
       name = src === "mic" ? "Microphone" : "System audio";
+    if (m.type === "level") {
+      btn.style.backgroundImage = "linear-gradient(90deg, #28b68a44 "+m.value+"%, transparent "+m.value+"%)";
+    }
     if (m.type === "listening") {
       sourceState();
       btn.textContent = name + " on";
@@ -1266,7 +1426,7 @@ window.perch.on((m) => {
     }
     if (m.type === "final") {
       delete partial[src];
-      addLine(src, m.text, m.forced);
+      addLine(src, polish(m.text,prefs), m.forced);
       draw();
     }
     if (m.type === "stopped") {
@@ -1274,6 +1434,7 @@ window.perch.on((m) => {
       delete audio[src];
       sourceState();
       delete partial[src];
+      btn.style.backgroundImage = "";
       btn.textContent = name + " off";
       btn.classList.remove("active");
       draw();
@@ -1287,6 +1448,12 @@ window.perch.on((m) => {
     }
   }
   if (!busy || m.id !== busy.id) return;
+  if (m.type === "fallback") {
+    busy.text = "";
+    $("stream")?.remove();
+    notify("NVIDIA unavailable. Restarting with local Qwen.");
+    $("progress").textContent = "Thinking locally…";
+  }
   if (m.type === "token") {
     busy.text += m.text;
     $("progress").textContent = "Generating…";
@@ -1318,6 +1485,9 @@ document.addEventListener("keydown", (e) => {
   }
   if (e.key === "Escape" && busy) cancel();
 });
+applyTheme();
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change",applyTheme);
+prune(prefs.retention);
 go();
 if (read("updates",false)) window.perch.manage("check").then(r => {
   if (r.version && !current) notify(r.message+" See Settings to download.");

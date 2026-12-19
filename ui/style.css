@@ -344,7 +344,7 @@ label.check {
 }
 .services { margin-top: 18px; }
 .services p { overflow-wrap: anywhere; }
-#localPreview { width: 100%; max-height: 190px; object-fit: contain; background: #181923; border-radius: 8px; }
+#localPreview { cursor:crosshair; width: 100%; max-height: 190px; object-fit: contain; background: #181923; border-radius: 8px; }
 #notice {
   position: fixed;
   bottom: 22px;
@@ -678,3 +678,13 @@ body.compact:has(#floatBars) main { display: block; padding: 1px; overflow: hidd
 .compact:has(#floatBars) dialog { color-scheme: light; --line: #e2e4ef; --muted: #65677e; }
 .passthrough #floatBars { opacity: .7; }
 @media (max-width: 710px) { #floatBars kbd { display:none; } }
+
+body.night:not(.compact) { filter: invert(.91) hue-rotate(180deg); }
+body.night:not(.compact) img { filter: invert(1) hue-rotate(180deg); }
+.entry pre strong { color: #9c72f2; }
+#report { display:none; }
+@media print {
+  body, body.night:not(.compact) {display:block;height:auto;overflow:visible;filter:none}
+  body > :not(#report) {display:none!important}
+  #report {display:block;white-space:pre-wrap;overflow-wrap:anywhere;color:black;background:white}
+}

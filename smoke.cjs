@@ -41,7 +41,7 @@ app.once("browser-window-created", (_, win) => {
       await screenshot("home");
       await run("prefs.cloud=false; prefs.cloudAnswers=false; prefs.callKeys=false; prefs.speechLanguage='en'");
       await run(
-        "localStorage.clear(); historyRows=[];docs=[];prefs.voice=false;go('Library');$('paste').click();$('name').value='Sample';$('text').value='I build tools for analysts.';modal.querySelector('form').requestSubmit();go();$('start').click();$('title').value='Data scientist';$('doc0').checked=true;$('auto').checked=true;modal.querySelector('form').requestSubmit();$('line').value='What is a primary key?';$('lineForm').requestSubmit()",
+        "localStorage.clear(); historyRows=[];docs=[];prefs.voice=false;go('Library');$('paste').click();$('name').value='Sample';$('text').value='I build tools for analysts.';modal.querySelector('form').requestSubmit();go();$('start').click();$('webDraft').value='Sample job';$('useContext').click();if($('context').value!=='Sample job')throw Error('Web context');$('context').value='';$('title').value='Data scientist';$('doc0').checked=true;$('auto').checked=true;modal.querySelector('form').requestSubmit();$('line').value='What is a primary key?';$('lineForm').requestSubmit()",
       );
       if (process.argv.includes("--layout")) {
         await run(
@@ -63,9 +63,10 @@ app.once("browser-window-created", (_, win) => {
       if (Math.abs(win.getBounds().width - 748) > 2)
         throw Error("Coach size incorrect");
       await screenshot("coach");
+      await run("$('lines').firstElementChild.click();$('lineName').value='Alex';modal.querySelector('form').requestSubmit();if(!transcript().startsWith('Alex:'))throw Error('Speaker name');true");
       if (process.argv.includes("--layout")) {
         wc.send("event",{type:"ocr",id:await run("current.id"),text:"Review sample",preview:""});
-        await wait("modal.open && $('screenText').value==='Review sample'");
+        await wait("modal.open && $('diagram').disabled && $('screenText').value==='Review sample'");
         await run("$('screenText').value='Edited text'; modal.querySelector('form').requestSubmit();true");
         await wait("!modal.open && $('question').value==='Edited text'");
         await run("$('question').value=''; $('question').focus()");
@@ -181,7 +182,11 @@ app.once("browser-window-created", (_, win) => {
           if(!$('answers').textContent.includes('Notes'))throw Error('Forward failed')
           $('reviewFeedback').click()
           $('comment').value='Helpful';$('flag0').checked=true;modal.querySelector('form').requestSubmit()
-          const saved=JSON.parse(localStorage.sessions)[0]
+          if(!localStorage.sessions.startsWith("vault1:") || localStorage.sessions.includes("Helpful") || !localStorage.documents.startsWith("vault1:"))throw Error("Encryption missing")
+          if(!likelyQuestion("how does this work") || likelyQuestion("this is working")) throw Error("Question detection")
+          if(polish("what is post grass",{vocabulary:"post grass=Postgres",punctuate:true})!=="What is Postgres?") throw Error("Vocabulary")
+          if(!stats(current).includes("words")) throw Error("Report")
+          const saved=read('sessions',[])[0]
           if(saved.feedback.comment!=='Helpful'||!saved.answers[0].flagged)throw Error('Feedback missing')
           $('clearAnswers').click();modal.querySelector('form').requestSubmit()
           if(current.answers.length||current.lines.length!==1)throw Error('Answer clear affected transcript')
@@ -210,8 +215,23 @@ app.once("browser-window-created", (_, win) => {
       await run("delete audio.mic; $('handsFree').checked=false; speechSynthesis.cancel()");
       console.log("Hands-free next question passed with simulated microphone text");
       await run(
-        "$('exit').click();$('exit').click();$('start').click();$('save').checked=false;$('title').value='Temporary';modal.querySelector('form').requestSubmit();$('exit').click();if(JSON.parse(localStorage.sessions).length!==2)throw Error('temporary session stored');$('exit').click();modal.querySelector('form').requestSubmit();go('Settings');if(!$('mic'))throw Error('device fields')",
+        "$('exit').click();$('exit').click();$('start').click();$('save').checked=false;$('title').value='Temporary';modal.querySelector('form').requestSubmit();$('exit').click();if(read('sessions',[]).length!==2)throw Error('temporary session stored');$('exit').click();modal.querySelector('form').requestSubmit();go('Settings');if(!$('mic'))throw Error('device fields')",
       );
+      await run(`
+        $("theme").value="dark"; $("questions").checked=true; $("punctuate").checked=true;
+        $("clean").checked=true; $("program").value="Python"; $("panel").value="900";
+        $("fallback").checked=true; $("speechLanguage").value="auto";
+        $("body").querySelector("form").requestSubmit()
+      `)
+      await wait("prefs.clean && prefs.questions && prefs.punctuate && prefs.fallback && prefs.speechLanguage==='auto' && document.body.classList.contains('night')")
+      await run(`
+        $("audioTest").click()
+        if(!modal.open || !$("test-mic") || !$("test-system"))throw Error("Missing audio test")
+        $("dismiss").click()
+        $("theme").value="light";$("panel").value="748";$("clean").checked=false;
+        $("questions").checked=false;$("program").value="";$("fallback").checked=false;
+        $("punctuate").checked=false
+      `)
       const fake =
         "nvapi-" + require("node:crypto").randomBytes(16).toString("hex");
       await run(
