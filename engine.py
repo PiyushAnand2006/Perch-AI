@@ -1,6 +1,7 @@
 """Local speech, interview assistance and document extraction for Perch."""
 
 import io
+from contextlib import contextmanager
 import os
 import json
 import queue
@@ -14,6 +15,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parent / ".runtime"
+MODEL_DIR = Path(os.environ.get("PERCH_MODELS_DIR") or ROOT)
 ANSWER_MODEL=Path(os.environ.get("PERCH_EXTRA_MODEL") or ROOT / "assistant.gguf")
 sys.path.insert(0, str(ROOT.parent))
 sys.path.insert(0, str(ROOT))
@@ -26,6 +28,20 @@ import vosk
 from app_audio import applications, AppStream
 
 lock = threading.Lock()
+audio_init_lock = threading.Lock()
+
+
+@contextmanager
+def audio_context():
+    # PortAudio initialization and termination must not overlap across streams.
+    with audio_init_lock:
+        audio = pa.PyAudio()
+    try:
+        yield audio
+    finally:
+        with audio_init_lock:
+            audio.terminate()
+
 streams = {}
 model = llm = None
 SPEECH = {"en":"en-us-0.15","hi":"hi-0.22","es":"es-0.42","fr":"fr-0.22","de":"de-0.15"}
@@ -33,13 +49,19 @@ model_lock = threading.Lock()
 extra_model = (None, None)
 
 
+def model_location(name):
+    local=MODEL_DIR/name
+    return local if local.is_dir() else ROOT/name
+
 def speech_model(language):
-    global extra_model
-    if language == "en":
-        return model
+    global extra_model, model
     with model_lock:
+        if language=="en":
+            if model is None:
+                model=vosk.Model(str(model_location("vosk-model-small-en-us-0.15")))
+            return model
         if extra_model[0] != language:
-            extra_model = (language, vosk.Model(str(ROOT / ("vosk-model-small-" + SPEECH[language]))))
+            extra_model=(language,vosk.Model(str(model_location("vosk-model-small-"+SPEECH[language]))))
         return extra_model[1]
 generation = None
 detect = False
@@ -79,7 +101,7 @@ def document(path):
 
 
 def devices():
-    with pa.PyAudio() as audio:
+    with audio_context() as audio:
         host = audio.get_host_api_info_by_type(pa.paWASAPI)
         rows = []
         for d in audio.get_device_info_generator():
@@ -113,6 +135,32 @@ def parakeet(pcm, key):
     if not isinstance(result, dict) or not isinstance(result.get("text"), str):
         raise ValueError("Invalid transcription")
     return result["text"].strip()
+
+
+def mono_samples(raw, channels, microphone=False):
+    frames = np.frombuffer(raw, dtype=np.int16).reshape(-1, channels)
+    if microphone and channels > 1 and len(frames):
+        # Averaging can cancel out-of-phase microphone channels.
+        energy = np.mean(frames.astype(np.float32)**2, axis=0)
+        return frames[:, int(np.argmax(energy))].astype(np.float32)
+    return frames.mean(axis=1, dtype=np.float32)
+
+
+class MicrophoneLeveler:
+    """Bounded gain for quiet input, with a slowly adapting noise floor."""
+    def __init__(self):
+        self.floor = 20.0
+        self.gain = 1.0
+
+    def process(self, samples):
+        if not len(samples):
+            return samples.astype("<i2")
+        rms = float(np.sqrt(np.mean(samples.astype(np.float32)**2)))
+        if rms < self.floor * 1.8:
+            self.floor = max(8.0, min(200.0, self.floor * .97 + rms * .03))
+        target = min(4.0, max(1.0, 900.0 / max(rms, 1.0))) if rms > max(30.0, self.floor * 1.8) else 1.0
+        self.gain += (target - self.gain) * (.35 if target < self.gain else .15)
+        return np.clip(samples * self.gain, -32768, 32767).astype("<i2")
 
 
 class AudioFilter:
@@ -156,13 +204,33 @@ def best_text(results):
     return max(results,key=confidence).get("text","")
 
 
+speaker_lock = threading.Lock()
+speaker_sessions = {}
+
+
+def session_speakers(session, start):
+    if not session:
+        return SpeakerGroups(start)
+    with speaker_lock:
+        if session not in speaker_sessions:
+            # Only the current session retains voice vectors.
+            speaker_sessions.clear()
+            speaker_sessions[session] = SpeakerGroups(start)
+        return speaker_sessions[session]
+
+
 class SpeakerGroups:
     """Online cosine clustering. Keep normalized centroids only for this stream."""
     def __init__(self, start=0):
         self.centers = []
         self.start = start
+        self.lock = threading.Lock()
 
     def identify(self, result):
+        with self.lock:
+            return self._identify(result)
+
+    def _identify(self, result):
         if result.get("spk_frames", 0) < 65 or not result.get("spk"):
             return None
         vector = np.asarray(result["spk"], dtype=np.float32)
@@ -183,10 +251,125 @@ class SpeakerGroups:
         return self.start + index + 1
 
 
+
+class CloudSegments:
+    """Group 100 ms PCM frames into bounded speech clips for cloud transcription."""
+    def __init__(self):
+        from collections import deque
+        self.pre=deque(maxlen=2)
+        self.frames=[]
+        self.speech=0
+        self.silence=0
+        self.floor=45.0
+    def push(self, samples):
+        level=float(np.sqrt(np.mean(samples.astype(np.float32)**2)))
+        voiced=level>max(220.0,self.floor*3.5)
+        raw=samples.astype("<i2").tobytes()
+        if not self.frames and not voiced:
+            self.floor=0.95*self.floor+0.05*min(level,150.0)
+            self.pre.append(raw)
+            return None
+        if not self.frames:
+            self.frames.extend(self.pre)
+            self.pre.clear()
+        self.frames.append(raw)
+        self.speech+=int(voiced)
+        self.silence=0 if voiced else self.silence+1
+        if self.silence>=7 or len(self.frames)>=120:
+            return self.flush()
+        return None
+    def flush(self):
+        clip=b"".join(self.frames) if self.speech>=3 else None
+        self.frames=[]
+        self.speech=self.silence=0
+        return clip
+
+def capture_cloud(source,device,ticket,stop,key,clean=False,level_only=False):
+    app_only=source=="system" and str(device).startswith("app:")
+    def event(kind,**fields):
+        emit(kind,source=source,ticket=ticket,**fields)
+    clips=queue.Queue(maxsize=2)
+    segments=CloudSegments()
+    def transcribe():
+        while True:
+            clip=clips.get()
+            if clip is None: return
+            try:
+                text=parakeet(clip,key)
+                if text: event("final",text=text,forced=stop.is_set(),speaker=None)
+            except (requests.RequestException,ValueError):
+                event("error",message="NVIDIA transcription failed. Check your key and connection.")
+    def submit(clip):
+        if not clip: return
+        try: clips.put_nowait(clip)
+        except queue.Full: event("error",message="Cloud transcription is behind. A speech clip was skipped.")
+    thread=None
+    try:
+        if not level_only and not key: raise ValueError("Save an NVIDIA API key first.")
+        if not level_only:
+            thread=threading.Thread(target=transcribe,daemon=True)
+            thread.start()
+        with audio_context() as audio:
+            if app_only:
+                info=dict(defaultSampleRate=44100,maxInputChannels=2,isLoopbackDevice=True)
+            elif device!="":
+                info=audio.get_device_info_by_index(int(device))
+            elif source=="system":
+                info=audio.get_default_wasapi_loopback()
+            else:
+                info=audio.get_default_input_device_info()
+            if bool(info["isLoopbackDevice"]) != (source=="system"):
+                raise ValueError("Device changed. Select a device in Settings.")
+            rate,channels=int(info["defaultSampleRate"]),int(info["maxInputChannels"])
+            resampler=soxr.ResampleStream(rate,16000,1,dtype="float32")
+            chunks=queue.Queue(maxsize=50)
+            silence=bytes((rate//10)*channels*2)
+            def receive(raw,count,timing,status):
+                try: chunks.put_nowait(raw)
+                except queue.Full: return None,pa.paAbort
+                return None,pa.paContinue
+            with (AppStream(device,receive) if app_only else audio.open(
+                format=pa.paInt16,channels=channels,rate=rate,input=True,
+                input_device_index=info["index"],frames_per_buffer=rate//10,
+                stream_callback=receive if source=="system" else None)) as stream:
+                event("listening")
+                leveler=MicrophoneLeveler() if source=="mic" else None
+                gaps=0
+                while not stop.is_set():
+                    if not stream.is_active(): raise OSError("Audio stream interrupted.")
+                    if source=="mic":
+                        if stream.get_read_available()<rate//10:
+                            stop.wait(0.02)
+                            continue
+                        raw=stream.read(rate//10,exception_on_overflow=False)
+                    else:
+                        try:
+                            raw=chunks.get(timeout=0.1)
+                            gaps=0
+                        except queue.Empty:
+                            if gaps>=12: continue
+                            raw=silence
+                            gaps+=1
+                    pcm=mono_samples(raw,channels,microphone=source=="mic")
+                    samples=resampler.resample_chunk(pcm).clip(-32768,32767).astype("<i2")
+                    if not len(samples): continue
+                    if leveler: samples=leveler.process(samples)
+                    if clean: samples=audio_filter.process(source,samples)
+                    event("level",value=min(100,int(np.sqrt(np.mean(samples.astype(float)**2))/35)))
+                    if not level_only: submit(segments.push(samples))
+    except Exception as exc:
+        event("error",message=f"{source.title()} audio unavailable. {exc}")
+    finally:
+        if thread:
+            submit(segments.flush())
+            clips.put(None)
+            thread.join()
+        event("stopped",deviceFailed=not app_only and device!="" and not stop.is_set())
+
 def capture(source, device, ticket, stop, key="", language="en", clean=False,
-            speakers=False, speaker_start=0):
+            speakers=False, speaker_start=0, speaker_session=""):
     app_only = source=="system" and str(device).startswith("app:")
-    groups = SpeakerGroups(speaker_start) if speakers and source=="system" else None
+    groups = session_speakers(speaker_session, speaker_start) if speakers and source=="system" else None
     device_failed = False
     def event(kind, **fields):
         emit(kind, source=source, ticket=ticket, **fields)
@@ -227,7 +410,7 @@ def capture(source, device, ticket, stop, key="", language="en", clean=False,
             raise ValueError("Speech model unavailable.")
         if language != "en" and key:
             raise ValueError("NVIDIA speech is English only. Choose local speech.")
-        with pa.PyAudio() as audio:
+        with audio_context() as audio:
             if app_only:
                 info = dict(defaultSampleRate=44100,maxInputChannels=2,isLoopbackDevice=True)
             elif device != "":
@@ -245,7 +428,7 @@ def capture(source, device, ticket, stop, key="", language="en", clean=False,
             resampler = soxr.ResampleStream(rate, 16000, 1, dtype="float32")
             rec = vosk.KaldiRecognizer(selected, 16000)
             if groups:
-                speaker_model = vosk.SpkModel(str(ROOT / "vosk-model-spk-0.4"))
+                speaker_model = vosk.SpkModel(str(model_location("vosk-model-spk-0.4")))
                 rec.SetSpkModel(speaker_model)
             alternate = None
             if language=="auto":
@@ -265,6 +448,7 @@ def capture(source, device, ticket, stop, key="", language="en", clean=False,
                 cloud = threading.Thread(target=refine, daemon=True)
                 cloud.start()
             last = ""
+            leveler = MicrophoneLeveler() if source == "mic" else None
             # A blocking loopback read may never return while the speaker is silent.
             chunks = queue.Queue(maxsize=50)
             silence = bytes((rate // 5) * channels * 2)
@@ -284,12 +468,23 @@ def capture(source, device, ticket, stop, key="", language="en", clean=False,
                 input=True,
                 input_device_index=info["index"],
                 frames_per_buffer=rate // 10,
-                stream_callback=receive,
+                stream_callback=receive if source == "system" else None,
             )) as stream:
                 event("listening")
                 while not stop.is_set():
                     try:
-                        raw = chunks.get(timeout=0.2)
+                        if source == "mic":
+                            # Some Windows microphone drivers crash in PortAudio's
+                            # Python callback. Read from the capture thread instead.
+                            frames = rate // 10
+                            if not stream.is_active():
+                                raise OSError("Microphone stream interrupted.")
+                            if stream.get_read_available() < frames:
+                                stop.wait(0.02)
+                                continue
+                            raw = stream.read(frames, exception_on_overflow=False)
+                        else:
+                            raw = chunks.get(timeout=0.2)
                         gaps = 0
                     except queue.Empty:
                         if not stream.is_active():
@@ -301,16 +496,14 @@ def capture(source, device, ticket, stop, key="", language="en", clean=False,
                             continue
                         raw = silence
                         gaps += 1
-                    pcm = (
-                        np.frombuffer(raw, dtype=np.int16)
-                        .reshape(-1, channels)
-                        .mean(axis=1, dtype=np.float32)
-                    )
+                    pcm = mono_samples(raw, channels, microphone=source == "mic")
                     samples = (
                         resampler.resample_chunk(pcm).clip(-32768, 32767).astype("<i2")
                     )
                     if not len(samples):
                         continue
+                    if leveler:
+                        samples = leveler.process(samples)
                     if clean:
                         samples = audio_filter.process(source, samples)
                     event("level", value=min(100, int(np.sqrt(np.mean(samples.astype(float)**2))/35)))
@@ -375,10 +568,11 @@ def messages(data):
 
 
 def nvidia_answer(data, stop):
-    model_name = "google/gemma-3-4b-it" if data.get("smallModel") else "google/gemma-3-12b-it"
+    model_name = data.get("nvidiaModel") or ("google/gemma-3-4b-it" if data.get("smallModel") else "google/gemma-3-12b-it")
     payload = dict(model=model_name, messages=messages(data),
                    stream=True, temperature=0.35,
-                   max_tokens=120 if data["action"] == "mock" else 600)
+                   max_tokens=(2048 if model_name=="nvidia/nemotron-3.5-lightning-30b-a3b"
+                               else 120 if data["action"] == "mock" else 600))
     with requests.post(
         "https://integrate.api.nvidia.com/v1/chat/completions",
         headers={"Authorization": "Bearer " + data["key"], "Accept": "text/event-stream"},
@@ -482,6 +676,10 @@ def meeting_apps():
                 "chrome.exe",
                 "msedge.exe",
                 "firefox.exe",
+                "brave.exe",
+                "opera.exe",
+                "vivaldi.exe",
+                "discord.exe",
             ):
                 continue
             try:
@@ -496,32 +694,51 @@ def meeting_apps():
     return names
 
 
+class MeetingActivity:
+    """Report stable changes, including a second app starting during a call."""
+    def __init__(self):
+        self.active = set()
+        self.pending = set()
+        self.count = 0
+
+    def update(self, current):
+        current = set(current)
+        if current != self.pending:
+            self.pending, self.count = current, 1
+        else:
+            self.count += 1
+        if self.count < 2 or current == self.active:
+            return None
+        started, stopped = current - self.active, self.active - current
+        self.active = current
+        return started, stopped
+
+
 def monitor():
-    previous = set()
+    activity = MeetingActivity()
+    unavailable = False
     while True:
         time.sleep(3)
         if not detect:
-            previous = set()
+            activity = MeetingActivity()
+            unavailable = False
             continue
         try:
             active = meeting_apps()
+            unavailable = False
         except OSError:
-            emit(
-                "error",
-                message="Meeting activity is unavailable. Check Windows microphone privacy settings.",
-            )
-            while detect:
-                time.sleep(2)
+            if not unavailable:
+                emit("error", message="Meeting activity is unavailable. Check Windows microphone permissions.")
+            unavailable = True
             continue
-        if active and not previous:
-            emit(
-                "meeting",
-                message=", ".join(sorted(active))
-                + " is using the microphone. Start a session?",
-            )
-        elif previous and not active:
+        change = activity.update(active)
+        if not change:
+            continue
+        started, stopped = change
+        if started:
+            emit("meeting", message=", ".join(sorted(started)) + " is using the microphone. Start a session?")
+        if stopped and not active:
             emit("meeting", message="The other app stopped using the microphone.")
-        previous = active
 
 
 def after_generation(previous, data, flag):
@@ -539,10 +756,7 @@ def run():
     sys.stdin.reconfigure(encoding="utf8")
     sys.stdout.reconfigure(encoding="utf8")
     vosk.SetLogLevel(-1)
-    try:
-        model = vosk.Model(str(ROOT / "vosk-model-small-en-us-0.15"))
-    except Exception as exc:
-        emit("error", message=str(exc))
+    # Local models are loaded on demand. API-only installations need none.
     threading.Thread(target=monitor, daemon=True).start()
     emit("ready")
     for line in sys.stdin:
@@ -563,6 +777,11 @@ def run():
                 if src in streams:
                     streams[src].set()
                 streams[src] = threading.Event()
+                if data.get("cloud") or data.get("levelOnly"):
+                    threading.Thread(target=capture_cloud,args=(src,data["device"],data["ticket"],
+                        streams[src],data.get("key",""),data.get("clean",False),data.get("levelOnly",False)),
+                        daemon=True).start()
+                    continue
                 threading.Thread(
                     target=capture,
                     args=(
@@ -575,9 +794,13 @@ def run():
                         data.get("clean", False),
                         data.get("speakers", False),
                         int(data.get("speakerStart", 0)),
+                        str(data.get("speakerSession", ""))[:100],
                     ),
                     daemon=True,
                 ).start()
+            elif kind == "speaker-reset":
+                with speaker_lock:
+                    speaker_sessions.pop(str(data.get("session", "")), None)
             elif kind == "stop":
                 if data["source"] in streams:
                     streams[data["source"]].set()

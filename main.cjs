@@ -16,6 +16,8 @@ const path = require("node:path");
 const { spawn, execFile } = require("node:child_process");
 const readline = require("node:readline");
 const {syncFolder, latest, downloadUpdate} = require("./services.cjs");
+const nvidiaModels = require("./nvidia-models.cjs");
+const {AutoUpdates,launchAfterExit}=require("./auto-updates.cjs");
 let win,
   quitting = false,
   worker,
@@ -28,10 +30,37 @@ else {
   app.whenReady().then(() => {
     const keyPath = path.join(app.getPath("userData"), "parakeet.key");
     const updatePath = path.join(app.getPath("userData"), "updates.key");
-    const edition = fs.existsSync(path.join(__dirname,".runtime","assistant.gguf")) ? "Offline" : "Lite";
-    const extraModel=path.join(app.getPath("userData"),"assistant.gguf");
+    const edition = fs.existsSync(path.join(__dirname,".runtime","assistant.gguf")) ? "Offline" :
+      app.isPackaged && fs.existsSync(path.join(path.dirname(process.execPath),"Web.installed")) ? "Web" : "Lite";
+    const modelDir=path.join(process.env.LOCALAPPDATA || app.getPath("userData"),"Perch","Models");
+    const legacyModel=path.join(app.getPath("userData"),"assistant.gguf");
+    const extraModel=fs.existsSync(legacyModel) ? legacyModel : path.join(modelDir,"assistant.gguf");
     const hasLocal=edition==="Offline" || fs.existsSync(extraModel);
-    let downloading = false;
+    const bundled=path.join(__dirname,".runtime");
+    const speechNames=["vosk-model-small-en-us-0.15","vosk-model-small-hi-0.22","vosk-model-small-es-0.42",
+      "vosk-model-small-fr-0.22","vosk-model-small-de-0.15","vosk-model-spk-0.4"];
+    const speechReady=()=>speechNames.every(name=>[modelDir,bundled].some(dir=>fs.existsSync(path.join(dir,name,"am","final.mdl")) ||
+      (name==="vosk-model-spk-0.4" && fs.existsSync(path.join(dir,name,"final.ext.raw")))));
+    const initialMode=app.isPackaged && edition==="Web" ?
+      (fs.existsSync(path.join(path.dirname(process.execPath),"LocalSetup.installed")) ? "local" : "api") : "";
+    let downloading = false, benchmarking = false, restartForUpdate=false;
+    const updates=new AutoUpdates({
+      current:app.getVersion(),edition,folder:path.join(app.getPath("userData"),"update-cache"),
+      getToken:async()=>fs.existsSync(updatePath) ? (await safeStorage.decryptStringAsync(fs.readFileSync(updatePath))).result : "",
+      latest,downloadUpdate,notify:state=>{
+        emit({type:"auto-update",...state});
+        if(state.state==="ready" && Notification.isSupported()) {
+          const note=new Notification({title:"Perch update ready",body:"Version "+state.version+" will install when Perch closes."});
+          note.on("click",()=>{if(!win.isDestroyed()){win.show();win.focus();}});
+          note.show();
+        }
+      }
+    });
+    app.on("before-quit",()=>{
+      if(app.isPackaged && updates.enabled && updates.pending)
+        launchAfterExit(updates.pending.file,process.execPath,restartForUpdate);
+      updates.stop();
+    });
     // Keep the storage interface synchronous so a failed save cannot advance the UI.
     ipcMain.on("profile", async (event, action, value) => {
       try {
@@ -48,6 +77,48 @@ else {
       if (e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame)
         throw Error("Invalid window");
       try {
+        if(action==="auto-updates") {
+          updates.configure(app.isPackaged && input.enabled===true);
+          return {enabled:updates.enabled,pending:updates.pending?.version};
+        }
+        if(action==="update-state") return {pending:updates.pending?.version};
+        if(action==="restart-update") {
+          if(!app.isPackaged || !updates.enabled || !updates.pending) return {error:"No automatic update is ready."};
+          const answer=await dialog.showMessageBox(win,{type:"question",buttons:["Restart and update","Cancel"],defaultId:1,cancelId:1,
+            message:"Restart Perch to install version "+updates.pending.version+"?",
+            detail:"Audio capture and the current session will close."});
+          if(answer.response!==0) return {message:"Restart cancelled."};
+          restartForUpdate=true;
+          app.quit();
+          return {message:"Restarting to install update."};
+        }
+        if(action==="vision-status" || action==="vision-pull") {
+          try {
+            const svc=require("./services.cjs");
+            if(action==="vision-pull") await svc.pullVision();
+            return {installed:await svc.visionStatus()};
+          } catch { return {error:"Start Ollama and check its connection or available disk space."}; }
+        }
+        if(action==="benchmark-nvidia") {
+          const key=await savedKey();
+          if(!key) return {error:"Save your NVIDIA key first."};
+          if(benchmarking) return {error:"A model test is already running."};
+          benchmarking=true;
+          try { return await nvidiaModels.benchmark(key,fetch,(completed,total)=>emit({type:"nvidia-benchmark-progress",completed,total})); }
+          catch (err) { return {error:err.message?.startsWith("NVIDIA ") ? err.message : "NVIDIA catalog connection failed or timed out."}; }
+          finally { benchmarking=false; }
+        }
+        if(action==="test-nvidia") {
+          const key=await savedKey();
+          if(!key) return {error:"Save your NVIDIA key first."};
+          try {
+            const model=nvidiaModels.validModelId(input.model) ? input.model : input.small ? nvidiaModels.SMALL : nvidiaModels.DEFAULT;
+            const result=await nvidiaModels.testModel(key,model);
+            return result.error ? {error:result.error} : {message:"NVIDIA answer model responded in "+result.ms+" ms."};
+          } catch { return {error:"NVIDIA connection failed or timed out."}; }
+        }
+        if(action==="jobs") return {jobs:await require("./career.cjs").jobs()};
+        if(action==="open-job") { await require("./career.cjs").openJob(input.url); return {}; }
         if(action==="context" || action==="diagram"){
           try {
             const svc=require("./services.cjs");
@@ -57,11 +128,25 @@ else {
               "Start local Ollama with gemma3:4b installed and try again."};
           }
         }
-        if(action==="model" && edition==="Lite" && !hasLocal){
+        if(action==="speech-status") return {installed:speechReady()};
+        if(action==="speech-download") {
+          if(speechReady()) return {installed:true};
+          if(downloading) return {error:"Another download is in progress."};
+          downloading=true;
+          try {
+            const python=app.isPackaged ? path.join(bundled,"python","python.exe") : "python";
+            await new Promise((resolve,reject)=>execFile(python,["-B",path.join(__dirname,"model_setup.py"),modelDir,"--speech"],
+              {windowsHide:true,timeout:7200000,maxBuffer:1024*1024},err=>err ? reject(err) : resolve()));
+            return {installed:speechReady()};
+          } catch { return {error:"Speech model download failed. Check internet and disk space."}; }
+          finally { downloading=false; }
+        }
+        if(action==="model" && edition!=="Offline" && !hasLocal){
           if(downloading) return {message:"Another download is in progress."};
           downloading=true;
           try {
-            await require("./services.cjs").downloadModel(app.getPath("userData"));
+            fs.mkdirSync(modelDir,{recursive:true});
+            await require("./services.cjs").downloadModel(modelDir);
             return {message:"Qwen verified. Quit and reopen Perch to enable local answers."};
           } catch { return {error:"Could not download or verify Qwen. Check network and disk space."}; }
           finally {downloading=false;}
@@ -167,7 +252,7 @@ else {
       autoHideMenuBar: true,
       webPreferences: {
         preload: path.join(__dirname, "preload.cjs"),
-        additionalArguments: [...(!app.isPackaged && process.argv.some(a=>/(smoke|hardware)\.cjs$/.test(a))?["--perch-testing"]:[]),...(hasLocal ? [] : ["--perch-lite"])],
+        additionalArguments: [...(initialMode ? ["--perch-initial-"+initialMode] : []),...(speechReady() ? ["--perch-speech-ready"] : []),...(!app.isPackaged && process.argv.some(a=>/(smoke|hardware)\.cjs$/.test(a))?["--perch-testing"]:[]),...(hasLocal ? [] : ["--perch-lite"])],
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,
@@ -276,15 +361,13 @@ else {
       quitting = true;
     });
     win.on("close", (event) => {
-      if (!quitting && !win.webContents.isCrashed()) {
+      if (!quitting) {
         event.preventDefault();
-        dock();
-        stopAudio();
-        generationEpoch++;
-        send({ type: "cancel" });
-        emit({ type: "closed-to-icon" });
+        app.quit();
       }
     });
+    win.on("maximize", () => emit({type:"window-state", maximized:true}));
+    win.on("unmaximize", () => emit({type:"window-state", maximized:false}));
     win.once("ready-to-show", () => win.show());
     const directions = {
       Left: [-1, 0],
@@ -391,7 +474,7 @@ else {
     function startWorker(){
     worker = spawn(python, ["-B", "-u", "engine.py"], {
       cwd: __dirname,
-      env:{...process.env,PERCH_EXTRA_MODEL:edition==="Lite" && hasLocal ? extraModel : ""},
+      env:{...process.env,PERCH_MODELS_DIR:modelDir,PERCH_EXTRA_MODEL:edition!=="Offline" && hasLocal ? extraModel : ""},
       windowsHide: true,
       stdio: ["pipe", "pipe", "inherit"],
     });
@@ -446,6 +529,10 @@ else {
     ipcMain.on("command", async (e, data) => {
       if (e.sender !== win.webContents || !data) return;
       switch (data.type) {
+        case "maximize":
+          if (win.isMaximized()) win.unmaximize();
+          else win.maximize();
+          break;
         case "dock":
           dock();
           break;
@@ -591,6 +678,9 @@ else {
           send({ ...data, key });
           break;
         }
+        case "speaker-reset":
+          send(data);
+          break;
         case "stop":
           pending.delete(data.source);
           send(data);
@@ -607,7 +697,7 @@ else {
               break;
             }
           }
-          send({...data, key});
+          send({...data, key, nvidiaModel:nvidiaModels.validModelId(data.nvidiaModel) ? data.nvidiaModel : undefined});
           break;
         }
         case "cancel":

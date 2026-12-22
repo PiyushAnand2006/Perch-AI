@@ -23,9 +23,63 @@ function stats(s) {
   return words.length+" words from You · "+fillers+" English fillers"+(minutes>0.1?" · "+Math.round(words.length/minutes)+" words/min across the session":"");
 }
 function setupGuide() {
-  dialog("Set up Perch", '<p>1. Select your speech language and devices in Settings.</p><p>2. '+
-    (window.perch.localModel?"Local Qwen is installed. You can leave both engines local.":"For answers, select NVIDIA and save your key or download Qwen and restart.")+
-    '</p><p>3. Save settings, then use Test audio. Speak or play a sample and watch the levels. Nothing is saved during the test.</p>',"Open settings",()=>go("Settings"));
+  dialog("Set up Perch", `
+    <p>Choose how Perch handles speech and answers. You can change this later in Settings.</p>
+    ${select("setupEngine","Operating mode",[
+      ["nvidia","NVIDIA API · no local models"],
+      ["local","Local models · download speech and Qwen"]
+    ],prefs.cloud || prefs.cloudAnswers ? "nvidia" : "local")}
+    <div id="setupKeyArea"><label>NVIDIA API key
+      <input id="setupKey" type="password" autocomplete="off" placeholder="nvapi-…">
+    </label><small id="setupKeyStatus">Checking saved key…</small>
+    <p class="hint">NVIDIA receives audio clips for transcription, plus answer prompts and selected context. An internet connection is required.</p></div>
+    <p class="hint" id="setupLocalInfo">Downloads five speech languages, the speaker model and Qwen 2.5 (about 1.4 GB). Local mode runs on this PC.</p>
+    <p id="setupResult" role="status"></p>
+  `, "Save choice", () => {
+    const form=modal.querySelector("form"), result=$("setupResult");
+    const engine=$("setupEngine").value, key=$("setupKey").value.trim();
+    const submit=form.querySelector(".primary");
+    submit.disabled=true;
+    (async()=>{
+      try {
+        if(engine==="nvidia") {
+          const saved=await window.perch.key(key ? "save" : "status",key);
+          if(saved.error || !saved.saved) throw Error(saved.error || "Enter an NVIDIA API key first.");
+        } else {
+          result.textContent="Downloading local speech models. Keep Perch open…";
+          const speech=await window.perch.manage("speech-download");
+          if(speech.error || !speech.installed) throw Error(speech.error || "Speech models unavailable.");
+          if(!window.perch.localModel) {
+            result.textContent="Downloading Qwen. Keep Perch open…";
+            const answer=await window.perch.manage("model");
+            if(answer.error || !answer.message?.includes("verified")) throw Error(answer.error || answer.message || "Download failed.");
+          }
+        }
+        const api=engine==="nvidia";
+        const next={...prefs,cloud:api,cloudAnswers:api,fallback:false,
+          nvidiaModel:api ? "nvidia/nemotron-3.5-lightning-30b-a3b" : "",smallModel:false};
+        if(!store("preferences",next)) throw Error("Could not save settings.");
+        prefs=next;
+        if(!form.isConnected) return;
+        modal.close(); go("Settings");
+        notify(!api && !window.perch.localModel ? "Models downloaded. Quit and reopen Perch to enable local answers." : "Operating mode saved.");
+      } catch(err) {
+        if(form.isConnected) result.textContent=err.message || "Setup failed. Try again.";
+      } finally {submit.disabled=false;}
+    })();
+    return false;
+  });
+  const update=()=>{
+    const local=$("setupEngine").value==="local";
+    $("setupKeyArea").hidden=local;
+    $("setupLocalInfo").hidden=!local;
+    modal.querySelector(".primary").textContent=local ? "Install and select local models" : "Save API choice";
+  };
+  $("setupEngine").onchange=update; update();
+  const status=$("setupKeyStatus");
+  window.perch.key("status").then(r=>{
+    if(status.isConnected) status.textContent=r.saved ? "A key is already saved." : "No saved key.";
+  }).catch(()=>{if(status.isConnected) status.textContent="Could not check saved key.";});
 }
 function audioTest() {
   const tickets = {};
@@ -40,7 +94,7 @@ function audioTest() {
   for (const source of ["mic","system"]) $("test-"+source).onclick=e=>{
     e.currentTarget.disabled=true;
     tickets[source]=uuid();
-    send({type:"listen",ticket:tickets[source],source,device:$(source).value,language:"en",cloud:false});
+    send({type:"listen",ticket:tickets[source],source,device:$(source).value,language:"en",cloud:false,levelOnly:true});
   };
   const timeout=setTimeout(()=>modal.close(),15000);
   modal.addEventListener("close",()=>{

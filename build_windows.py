@@ -13,7 +13,7 @@ setup.root = tools
 version = json.loads((base/"package.json").read_text())["version"]
 release = base / "release" / version
 release.mkdir(parents=True, exist_ok=True)
-web = "--web" in sys.argv
+web = "--lite" not in sys.argv and "--offline" not in sys.argv
 lite = web or "--lite" in sys.argv
 name = f"Perch-{'Web' if web else 'Lite' if lite else 'Offline'}-Setup-{version}-x64.exe"
 archive = download("nsis.7z","https://github.com/electron-userland/electron-builder-binaries/releases/download/nsis-3.0.4.1/nsis-3.0.4.1.7z","9877DF902530F96357D13A7A31AE2B9DF67F48B11FFC9A1700A7C961574EC5FA")
@@ -46,20 +46,22 @@ with tempfile.TemporaryDirectory(dir=tools) as tmp:
     (stage/"electron.exe").rename(exe)
     subprocess.run([edit,exe,"--set-icon",icon,"--set-version-string","ProductName","Perch","--set-version-string","FileDescription","Perch Desktop","--set-version-string","CompanyName","Perch","--set-version-string","OriginalFilename","Perch.exe","--set-file-version",version,"--set-product-version",version],check=True)
     app=stage/"resources/app"
-    for item in ["main.cjs","services.cjs","preload.cjs","bird.cjs","package.json","ocr.ps1","engine.py","app_audio.py","ui"]:
+    for item in ["main.cjs","services.cjs","auto-updates.cjs","nvidia-models.cjs","career.cjs","preload.cjs","bird.cjs","package.json","ocr.ps1","engine.py","app_audio.py","setup.py","model_setup.py","ui"]:
         copy(base/item,app/item)
     dest=app/".runtime"
     for item in rt.iterdir():
+        if web and item.name.startswith("vosk-model-"): continue
         if item.name in {"electron","packaging","cpu","lib","include","bin","obs","paraheet-reference","__pycache__","llama_cpp"} or item.name.startswith("llama_cpp_python-"):
             continue
         if item.is_dir() and (item.name.endswith(".dist-info") or item.name in "certifi cffi charset_normalizer colorama diskcache idna jinja2 markupsafe numpy numpy.libs pyaudiowpatch pycparser pypdf requests soxr soxr.libs tqdm urllib3 vosk vosk-model-small-en-us-0.15 websockets".split()) or item.suffix==".pyd" or item.name in {"srt.py","typing_extensions.py"}:
             copy(item,dest/item.name)
-    copy(rt/"vosk-model-spk-0.4",dest/"vosk-model-spk-0.4")
-    for tag in setup.LANGUAGE_PACKS:
-        item = rt / ("vosk-model-small-" + tag)
-        if not (item / "am/final.mdl").is_file():
-            raise RuntimeError("Run setup.py to restore " + item.name)
-        copy(item,dest/item.name)
+    if not web:
+        copy(rt/"vosk-model-spk-0.4",dest/"vosk-model-spk-0.4")
+        for tag in setup.LANGUAGE_PACKS:
+            item=rt/("vosk-model-small-"+tag)
+            if not (item/"am/final.mdl").is_file():
+                raise RuntimeError("Run setup.py to restore "+item.name)
+            copy(item,dest/item.name)
     for item in (rt/"cpu").glob("llama_cpp*"):
         copy(item,dest/"cpu"/item.name)
     with zipfile.ZipFile(py) as z:
@@ -78,17 +80,6 @@ with tempfile.TemporaryDirectory(dir=tools) as tmp:
     dirs=sorted((p.relative_to(stage) for p in stage.rglob("*") if p.is_dir()), key=lambda p:len(p.parts),reverse=True)
     manifest=Path(tmp)/"remove.nsh"
     manifest.write_text("".join(f'Delete "$INSTDIR\\{p}"\n' for p in files)+"".join(f'RMDir "$INSTDIR\\{p}"\n' for p in dirs),encoding="utf-8-sig")
-    if web:
-        # Use Lite's uninstall manifest for files restored from pinned ZIPs.
-        with (Path(tmp)/"speech.nsh").open("w",encoding="utf-8-sig") as out:
-            for file in files:
-                if not file.is_relative_to("resources/app/.runtime"):
-                    continue
-                rel = file.relative_to("resources/app/.runtime")
-                if rel.parts[0].startswith("vosk-model-small-"):
-                    print(f'  SetOutPath "$INSTDIR\\{file.parent}"',file=out)
-                    print(f'  CopyFiles /SILENT "$PLUGINSDIR\\{rel}" "$OUTDIR"',file=out)
-                    print('  IfErrors webFailed',file=out)
     print("Compiling",len(files),"files",flush=True)
     subprocess.run([compiler,"/V2",*([f"/DWEB={tmp}"] if web else []),*(["/DLITE"] if lite else []),f"/DVERSION={version}",f"/DSTAGE={stage}",f"/DREMOVE={manifest}",f"/DOUTPUT={release/name}",base/"installer.nsi"],cwd=base,check=True)
 with (release/name).open("rb") as f:

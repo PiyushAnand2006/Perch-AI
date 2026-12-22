@@ -40,10 +40,45 @@ class AppTests(unittest.TestCase):
         self.assertLess(np.max(np.abs(f.process("mic",tone//2))),3)
         self.assertLess(np.max(f.process("mic",np.full(1600,30))),10)
 
+    def test_speaker_session_continuity(self):
+        first=engine.session_speakers("session-a",0)
+        self.assertEqual(first.identify({"spk":[1,0],"spk_frames":150}),1)
+        reconnected=engine.session_speakers("session-a",1)
+        self.assertIs(first,reconnected)
+        self.assertEqual(reconnected.identify({"spk":[1,.02],"spk_frames":150}),1)
+        other=engine.session_speakers("session-b",0)
+        self.assertIsNot(first,other)
+        self.assertNotIn("session-a",engine.speaker_sessions)
+        engine.speaker_sessions.clear()
+
+    def test_microphone_channels_and_gain(self):
+        np=engine.np
+        signal=np.array([100,-100,200,-200]*400,dtype=np.int16)
+        stereo=np.column_stack((signal,-signal)).astype(np.int16).tobytes()
+        self.assertTrue(np.all(engine.mono_samples(stereo,2,True)==signal))
+        self.assertTrue(np.all(engine.mono_samples(stereo,2,False)==0))
+        level=engine.MicrophoneLeveler()
+        for _ in range(30):
+            boosted=level.process(signal)
+        self.assertGreater(np.max(boosted),np.max(signal))
+        self.assertLessEqual(level.gain,4)
+        self.assertTrue(np.all(level.process(np.zeros(1600,dtype=np.int16))==0))
+
+    def test_meeting_activity_changes(self):
+        activity=engine.MeetingActivity()
+        self.assertIsNone(activity.update({"zoom"}))
+        self.assertEqual(activity.update({"zoom"}),({"zoom"},set()))
+        self.assertIsNone(activity.update({"zoom","chrome"}))
+        self.assertEqual(activity.update({"zoom","chrome"}),({"chrome"},set()))
+        self.assertIsNone(activity.update({"chrome"}))
+        self.assertEqual(activity.update({"chrome"}),(set(),{"zoom"}))
+        self.assertIsNone(activity.update(set()))
+        self.assertEqual(activity.update(set()),(set(),{"chrome"}))
+
     def test_fallback(self):
         data=dict(id="f",cloud=True,key="mock",fallback=True,action="answer",
                   title="Example",transcript="Hello",context="",question="Hi?")
-        with patch.object(engine,"nvidia_answer",side_effect=TimeoutError), patch.object(engine,"emit") as emit, patch.object(engine,"llm") as model:
+        with patch.object(type(engine.ANSWER_MODEL),"is_file",return_value=True), patch.object(engine,"nvidia_answer",side_effect=TimeoutError), patch.object(engine,"emit") as emit, patch.object(engine,"llm") as model:
             model.create_chat_completion.return_value=[{"choices":[{"delta":{"content":"Hello"}}]}]
             engine.generate(data,threading.Event())
             emit.assert_any_call("fallback",id="f")
@@ -58,10 +93,10 @@ class AppTests(unittest.TestCase):
 
     def test_missing_selected_device(self):
         with patch.object(engine, "model", object()), patch.object(engine.pa, "PyAudio") as audio, patch.object(engine, "emit") as emit:
-            audio.return_value.__enter__.return_value.get_device_info_by_index.side_effect = OSError("unplugged")
+            audio.return_value.get_device_info_by_index.side_effect = OSError("unplugged")
             engine.capture("mic", "9", "test", threading.Event())
             self.assertTrue(emit.call_args.kwargs["deviceFailed"])
-            audio.return_value.__enter__.return_value.get_default_input_device_info.assert_not_called()
+            audio.return_value.get_default_input_device_info.assert_not_called()
 
     def test_answer_preferences(self):
         system, user = engine.messages(dict(action="answer", title="Test", context="Resume",
@@ -148,12 +183,25 @@ $s.Dispose()"""
         fake.get_device_info_by_index.return_value = device
 
         def open_stream(**kwargs):
-            for i in range(0, len(raw), 3200):
-                kwargs["stream_callback"](raw[i : i + 3200], 1600, None, 0)
             stream = MagicMock()
-            stream.__enter__.return_value.is_active.side_effect = lambda: (
-                stop.set() or True
-            )
+            stream.__enter__.return_value = stream
+            if source == "mic":
+                chunks = iter(raw[i:i+3200] for i in range(0,len(raw),3200))
+                remaining = []
+                def available():
+                    try:
+                        remaining.append(next(chunks))
+                        return 1600
+                    except StopIteration:
+                        stop.set()
+                        return 0
+                stream.get_read_available.side_effect = available
+                stream.read.side_effect = lambda *a,**kw: remaining.pop(0)
+                stream.is_active.return_value = True
+            else:
+                for i in range(0, len(raw), 3200):
+                    kwargs["stream_callback"](raw[i : i + 3200], 1600, None, 0)
+                stream.is_active.side_effect = lambda: (stop.set() or True)
             return stream
 
         fake.open.side_effect = open_stream
@@ -161,7 +209,7 @@ $s.Dispose()"""
             patch.object(engine.pa, "PyAudio") as audio,
             patch.object(engine, "emit") as emit,
         ):
-            audio.return_value.__enter__.return_value = fake
+            audio.return_value = fake
             engine.capture(source, "1", "test", stop)
             events = emit.call_args_list
             self.assertFalse(any(c.args[0] == "error" for c in events), events)

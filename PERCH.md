@@ -2,7 +2,7 @@
 
 See [app capture, voice grouping and encrypted account sync](README.md#new-in-130) and [live voice practice](README.md#mock-interviews) for the current audio and sync controls.
 
-For Windows x64, start with [Web setup](README.md#download-and-install) to download speech during setup. For bundled speech, install **Perch Lite** for local transcription and NVIDIA answers, or **Perch Offline** for bundled local answers and optional NVIDIA support. All include Python, Electron and Vosk. Lite can download Qwen separately in Settings. Install one edition at a time. Quit before upgrading and uninstall before switching editions. Your user profile is retained.
+For Windows x64, use [Web setup](README.md#download-and-install). Choose NVIDIA API mode or download local speech and Qwen models during setup. Change modes later under Settings → Operating mode. Local models are stored separately from the app and retained across updates.
 
 The **Start Perch.cmd** development launcher uses Python 3.12 from PATH. Perch is independent of the ParakeetAI installation and account.
 
@@ -34,7 +34,7 @@ Both editions bundle five local speech models. Choose one language in Settings b
 
 Perch uses Windows tool windows with no taskbar button or notification area icon. It remains listed in Task Manager. Click **−** on the dashboard or **Perch** on the floating toolbar to minimize to a draggable bird at the top of the screen. Click the bird to restore the same session. A red dot indicates active audio. Right-click the bird for **Stop audio**, **Hide icon** or **Quit Perch**. The context menu may appear in screenshots.
 
-- **Close** minimizes to the bird, stops audio and cancels generation. It leaves the current session in memory.
+- **Close** quits Perch completely, including the floating bird and audio. Use the minus button to keep the session open as a bird.
 - **Ctrl+Shift+H** hides the window or bird completely without stopping live audio. Use the shortcut again or launch **Start Perch.cmd** to restore the window. Ctrl+Shift+Space also toggles visibility unless the global call keys are active.
 - **Ctrl+Shift+Arrow** moves a visible pinned overlay by 40 pixels. A shortcut may be unavailable when another app has claimed it.
 - **Click-through** or **Ctrl+Shift+M** sends clicks to the window underneath. Press the shortcut again or run the launcher to regain control.

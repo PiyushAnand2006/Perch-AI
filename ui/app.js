@@ -11,6 +11,7 @@ const esc = (s) =>
       ],
   );
 const paths = {
+  Career: "M3 7h18v13H3zM8 7V4h8v3M3 12h18",
   Sessions: "M3 4h7v7H3zM14 4h7v7h-7zM3 15h7v6H3zM14 15h7v6h-7z",
   Library: "M3 4v16M8 4v16M13 5v15M17 5l4 15",
   Settings: "M3 6h5m4 0h9M3 17h11m4 0h3M8 3h4v6H8zM14 14h4v6h-4z",
@@ -25,7 +26,7 @@ const paths = {
 };
 const icon = (k) =>
   `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[k]}"/></svg>`;
-const privateKeys = ["sessions","documents","deleted"];
+const privateKeys = ["sessions","documents","deleted","career"];
 function saveValue(k, value) {
   let raw = JSON.stringify(value);
   if (privateKeys.includes(k)) {
@@ -61,6 +62,9 @@ let historyRows = read("sessions", []),
     save: true,
     auto: false,
     voice: true,
+    cloud:window.perch.initialMode==="api",
+    cloudAnswers:window.perch.initialMode==="api",
+    nvidiaModel:window.perch.initialMode==="api" ? "nvidia/nemotron-3.5-lightning-30b-a3b" : "",
   });
 const languages = [["en","English"],["hi","Hindi"],["es","Spanish"],["fr","French"],["de","German"],["auto","English / Hindi · detect per phrase (beta)"]];
 let current,
@@ -74,7 +78,8 @@ let current,
   manual = 0,
   ending = false;
 const audio = {},
-  partial = {};
+  partial = {},
+  signals = {};
 function overlayControls(pinned) {
   document.body.classList.toggle("pinned", pinned);
   for (const id of ["pass", "compact", "collapse"]) $(id).hidden = !pinned;
@@ -84,13 +89,19 @@ function overlayControls(pinned) {
   }
 }
 function sourceState() {
-  for (const src of ["mic", "system"])
-    $("float-" + src)?.setAttribute("aria-pressed", String(!!audio[src]));
+  for (const src of ["mic", "system"]) {
+    const button = $("float-" + src);
+    if (!button) continue;
+    const name = src === "mic" ? "microphone" : "system audio";
+    button.setAttribute("aria-pressed", String(!!audio[src]));
+    button.title = (audio[src] ? "Stop " : "Start ") + name;
+    button.setAttribute("aria-label", button.title);
+  }
   $("sourceState").textContent = Object.keys(audio)
     .map((s) => (s === "mic" ? "Mic" : String(prefs.system).startsWith("app:") ? "App" : "System"))
     .join(" + ");
 }
-for (const id of ["hide", "close", "pass", "dock"])
+for (const id of ["hide", "close", "pass", "dock", "maximize"])
   $(id).onclick = () => send({ type: id });
 $("compact").onclick = () =>
   send({
@@ -175,6 +186,7 @@ function go(name = "Sessions") {
     .forEach((b) => b.classList.toggle("active", b.dataset.page === name));
   view.innerHTML = `<div class="wrap"><header><h1>${name}</h1><div class="row" id="tools"></div></header><div id="body"></div></div>`;
   view.scrollTop = 0;
+  if (name === "Career") return careerPage();
   if (name === "Library") return library();
   if (name === "Settings") return settings();
   $("tools").innerHTML =
@@ -344,7 +356,11 @@ function settings() {
     <small>App entries capture a process and its children, including other browser tabs. Re-select after restarting the app.</small>
     ${check("speakers","Separate other speakers locally (experimental)",prefs.speakers)}
     <small>With consent, group similar voices during system capture. Short phrases may stay unlabeled. Voice vectors are discarded on stop.</small>
+    <h2>Operating mode</h2>
+    <button type="button" id="changeMode">Choose API or local models</button>
     <h2>Transcription</h2>
+    <button type="button" id="getSpeech" hidden>Download local speech models</button>
+    <small id="speechModelStatus" role="status"></small>
     ${select(
       "provider",
       "Speech engine",
@@ -362,11 +378,24 @@ function settings() {
       ["local", window.perch.localModel ? "Local · Qwen" : "Off · download Qwen to enable local answers"],
       ["nvidia", "NVIDIA · Gemma 3 12B"],
       ["small", "NVIDIA · Gemma 3 4B"],
-    ], prefs.cloudAnswers ? (prefs.smallModel ? "small" : "nvidia") : "local")}
+      ...(prefs.nvidiaModel && !["google/gemma-3-12b-it","google/gemma-3-4b-it"].includes(prefs.nvidiaModel)
+        ? [["model:"+prefs.nvidiaModel,"NVIDIA · "+prefs.nvidiaModel]] : []),
+    ], prefs.cloudAnswers ? (prefs.nvidiaModel && !["google/gemma-3-12b-it","google/gemma-3-4b-it"].includes(prefs.nvidiaModel)
+      ? "model:"+prefs.nvidiaModel : (prefs.smallModel ? "small" : "nvidia")) : "local")}
     <p class="hint">NVIDIA answers send the question, session title, transcript excerpts and selected reference text to NVIDIA. This includes automatic answers, mock interviews and notes. Keep speech set to Local to avoid sending audio.</p>
     <label>NVIDIA API key<input id="speechKey" type="password" autocomplete="off" placeholder="nvapi-…" maxlength="518"></label>
     <div class="between"><small id="keyInfo" role="status">Checking key…</small><button class="small" type="button" id="forgetKey">Remove key</button></div>
+    <button type="button" id="testNvidia">Test saved NVIDIA answer key</button>
+    <small id="nvidiaTestResult" role="status">Sends a short sample prompt to NVIDIA when clicked.</small>
+    <button type="button" id="benchmarkNvidia">Fetch and test available models</button>
+    <small class="hint">Tests every catalog model with a synthetic chat prompt, up to two requests at a time. This may use API quota and take several minutes. Save the key first.</small>
+    <div id="modelResults" role="status" aria-live="polite"></div>
     ${window.perch.localModel ? check("fallback","On NVIDIA answer failure, restart locally with Qwen",prefs.fallback) : ""}
+    <h2>Local diagram descriptions</h2>
+    <p class="hint">Requires Ollama running on this PC. The optional Gemma 3 4B model uses additional disk space.</p>
+    <div class="row"><button type="button" id="checkVision">Check Ollama</button>
+      <button type="button" id="pullVision" hidden>Download Gemma 3 4B</button></div>
+    <small id="visionStatus" role="status"></small>
     <h2>Audio and transcript</h2>
     <button type="button" id="audioTest">Test audio</button>
     ${check("clean","Reduce quiet noise and speaker echo (experimental, use both devices for echo)",prefs.clean)}
@@ -391,6 +420,25 @@ function settings() {
   deviceFields();
   $("refreshDevices").onclick=()=>send({type:"devices"});
   $("audioTest").onclick=audioTest;
+  $("changeMode").onclick=setupGuide;
+  let speechInstalled=false;
+  const speechButton=$("getSpeech"), speechStatus=$("speechModelStatus");
+  window.perch.manage("speech-status").then(r=>{
+    if(!speechStatus.isConnected) return;
+    speechInstalled=!!r.installed;
+    speechButton.hidden=speechInstalled;
+    speechStatus.textContent=speechInstalled ? "Local speech models installed." : "Local speech models are not installed.";
+  });
+  speechButton.onclick=async ()=>{
+    speechButton.disabled=true; speechStatus.textContent="Downloading speech models. Keep Perch open…";
+    try {
+      const r=await window.perch.manage("speech-download");
+      speechInstalled=!!r.installed;
+      speechStatus.textContent=r.error || (speechInstalled ? "Local speech models installed." : "Models are not ready.");
+      speechButton.hidden=speechInstalled;
+    } catch {speechStatus.textContent="Download failed. Check your connection.";}
+    finally {speechButton.disabled=false;}
+  };
   if ($("getModel")) $("getModel").onclick=async e=>{
     const b=e.currentTarget;
     b.disabled=true;
@@ -422,6 +470,60 @@ function settings() {
     $("forgetKey").disabled = !result.saved && !result.error;
   }
   window.perch.key("status").then(status);
+  $("checkVision").onclick = async () => {
+    const label=$("visionStatus"), pull=$("pullVision");
+    label.textContent="Checking Ollama…";
+    try {
+      const r=await window.perch.manage("vision-status");
+      label.textContent=r.error || (r.installed ? "Gemma 3 4B is ready." : "Ollama is running. Download the optional model to enable diagrams.");
+      pull.hidden=!!r.error || !!r.installed;
+    } catch { label.textContent="Could not check Ollama."; pull.hidden=true; }
+  };
+  $("pullVision").onclick = async () => {
+    const button=$("pullVision"), label=$("visionStatus");
+    button.disabled=true; label.textContent="Downloading Gemma 3 4B through Ollama. Keep Perch open…";
+    try {
+      const r=await window.perch.manage("vision-pull");
+      label.textContent=r.error || (r.installed ? "Gemma 3 4B is ready." : "Model not ready.");
+      if(r.installed)button.hidden=true;
+    } catch { label.textContent="Download failed. Check Ollama and try again."; }
+    finally { button.disabled=false; }
+  };
+  function selectedNvidiaModel() {
+    const value=$("answerProvider").value;
+    return value.startsWith("model:") ? value.slice(6) : value==="small" ? "google/gemma-3-4b-it" : "google/gemma-3-12b-it";
+  }
+  $("benchmarkNvidia").onclick = async () => {
+    const button=$("benchmarkNvidia"), result=$("modelResults");
+    button.disabled=true;
+    result.textContent="Fetching the catalog and testing models. Keep Perch open…";
+    try {
+      const r=await window.perch.manage("benchmark-nvidia");
+      if (r.error) { result.textContent=r.error; return; }
+      const successful=r.successful || [], failed=r.failed || [];
+      result.innerHTML="<p>"+successful.length+" successful · "+failed.length+" unsuccessful</p>"+
+        successful.map((m,i)=>'<div class="between"><small>'+(i+1)+". "+esc(m.model)+" · "+m.ms+' ms</small><button type="button" class="small" data-model-index="'+i+'">Use</button></div>').join("")+
+        (failed.length ? "<details><summary>Unsuccessful models</summary>"+failed.map(m=>"<small>"+esc(m.model)+" · "+esc(m.error)+"</small>").join("")+"</details>" : "");
+      result.querySelectorAll("[data-model-index]").forEach(b=>b.onclick=()=>{
+        const model=successful[Number(b.dataset.modelIndex)].model, select=$("answerProvider");
+        const value=model==="google/gemma-3-12b-it" ? "nvidia" : model==="google/gemma-3-4b-it" ? "small" : "model:"+model;
+        if (![...select.options].some(o=>o.value===value)) select.add(new Option("NVIDIA · "+model,value));
+        select.value=value;
+        notify("Model selected. Save settings to apply.");
+      });
+    } catch { result.textContent="Could not test NVIDIA models. Check your connection and saved key."; }
+    finally { button.disabled=false; }
+  };
+  $("testNvidia").onclick = async () => {
+    const button=$("testNvidia"), result=$("nvidiaTestResult");
+    button.disabled=true;
+    result.textContent="Testing saved key…";
+    try {
+      const response=await window.perch.manage("test-nvidia",{model:selectedNvidiaModel()});
+      result.textContent=response.error || response.message || "Test failed.";
+    } catch { result.textContent="Could not reach NVIDIA."; }
+    finally { button.disabled=false; }
+  };
   $("forgetKey").onclick = async () => {
     const result = await window.perch.key("remove");
     status(result);
@@ -448,9 +550,12 @@ function settings() {
       program:$("program").value,
       vocabulary:$("vocabulary").value, fallback:!!$("fallback")?.checked,
       smallModel: $("answerProvider").value === "small",
+      nvidiaModel: $("answerProvider").value === "local" ? "" : selectedNvidiaModel(),
     };
     for (const id of ["auto", "save", "voice", "detect", "callKeys", "questions", "clean", "punctuate", "speakers"])
       next[id] = $(id).checked;
+    if(!next.cloud && !speechInstalled) return notify("Download local speech models first.");
+    if(!next.cloudAnswers && !window.perch.localModel) return notify("Download Qwen and reopen Perch first.");
     const key = field.value.trim();
     const result = await window.perch.key(key ? "save" : "status", key);
     if (!field.isConnected) return;
@@ -480,11 +585,12 @@ function serviceSettings() {
     <button id="accountSync" type="button">Merge and upload encrypted sessions and documents</button></details><p role="status" id="syncStatus"></p>
     <h2>Updates and startup</h2><p id="version"></p>
     ${check("login","Open Perch at Windows sign-in",read("login",false))}
-    ${check("updates","Check GitHub automatically at startup",read("updates",false))}
+    ${check("updates","Automatically download GitHub updates and install when Perch closes",read("updates",true))}
     <p>For private releases use a fine-grained GitHub token with read-only Contents access to Perch-AI only, or open Releases in your browser. Installation requires your approval.</p>
     <label>Optional GitHub update access<input type="password" id="updateToken" autocomplete="off" placeholder="github_pat_…"></label>
     ${check("rememberUpdate","Save verified access using Windows encryption",false)}
     <div class="toolbar"><button id="checkUpdate">Check now</button><button id="getUpdate" hidden>Download update</button><button id="releases">Open Releases</button><button id="removeAccess">Remove access</button></div>
+    <button id="restartUpdate" type="button" hidden>Restart to install update</button>
     <p id="updateStatus" role="status"></p>
   </section>`);
   const manage=window.perch.manage, status=$("updateStatus"), version=$("version");
@@ -496,7 +602,21 @@ function serviceSettings() {
     if (!r.error) store("login",enabled);
     else e.target.checked=!enabled;
   };
-  $("updates").onchange=e=>store("updates",e.target.checked);
+  const restartUpdate=$("restartUpdate");
+  function showPending(version) {
+    restartUpdate.hidden=!version;
+    if(version) status.textContent="Version "+version+" is ready. It will install when Perch closes.";
+  }
+  manage("update-state").then(r=>showPending(r.pending && $("updates")?.checked ? r.pending : ""));
+  $("updates").onchange=async e=>{
+    store("updates",e.target.checked);
+    const r=await manage("auto-updates",{enabled:e.target.checked});
+    showPending(r.pending && r.enabled ? r.pending : "");
+  };
+  restartUpdate.onclick=async ()=>{
+    const r=await manage("restart-update");
+    if(r.error || r.message) status.textContent=r.error || r.message;
+  };
   $("releases").onclick=()=>manage("releases");
   for (const [id,action] of [["checkUpdate","check"],["getUpdate","download"],["removeAccess","remove-access"]]) {
     $(id).onclick=async e=>{
@@ -1135,6 +1255,7 @@ function toggle(source, device = prefs[source] || "") {
     language: prefs.cloud ? "en" : prefs.speechLanguage || "en",
     clean: !!prefs.clean,
     speakers: source==="system" && !!prefs.speakers,
+    speakerSession: current.id,
     speakerStart: current.lines.reduce((n,l)=>Math.max(n,l.speaker || 0),0),
     cloud: !!prefs.cloud,
     source,
@@ -1157,6 +1278,7 @@ function endSession() {
   speechSynthesis.cancel();
   view.inert = true;
   for (const source in audio) send({ type: "stop", source });
+  send({ type: "speaker-reset", session: current.id });
   send({ type: "pin", value: false });
   send({ type: "opacity", value: 1 });
   const s = current;
@@ -1246,6 +1368,7 @@ function request(action, question = "", heard = "") {
     fallback: !!prefs.fallback && window.perch.localModel,
     cloud: !!prefs.cloudAnswers,
     smallModel: !!prefs.smallModel,
+    nvidiaModel: prefs.nvidiaModel || "",
     id: busy.id,
     action,
     question: heard || question,
@@ -1263,11 +1386,15 @@ function request(action, question = "", heard = "") {
     transcript: transcript() + "\n" + follow,
   });
 }
-function speakChunk(text) {
+function speakChunk(text, progress) {
   if(!text.trim()) return;
   const utterance = new SpeechSynthesisUtterance(text.trim());
   const lang = languages.find(([,name])=>name.toLowerCase()===current.language?.toLowerCase());
   if(lang && lang[0]!=="auto") utterance.lang=lang[0];
+  if(progress) {
+    utterance.onboundary=e=>progress(e.charIndex);
+    utterance.onend=()=>progress(text.length);
+  }
   utterance.onerror=e=>{
     if(!["canceled","interrupted"].includes(e.error)) notify("Voice playback unavailable. Check Windows speech voices.");
   };
@@ -1280,14 +1407,16 @@ function streamVoice(turn, flush=false) {
   const size=flush ? rest.length : boundary ? boundary[0].length :
     rest.length>=38 ? rest.lastIndexOf(" ")+1 : 0;
   if(!size) return;
-  speakChunk(rest.slice(0,size));
-  turn.spoken=(turn.spoken||0)+size;
+  const offset=turn.spoken||0;
+  speakChunk(rest.slice(0,size), count=>{turn.played=Math.max(turn.played||0,offset+count);});
+  turn.spoken=offset+size;
 }
 function interruptVoice() {
   clearTimeout(autoTimer);
   speechSynthesis.cancel();
   if(busy?.action==="mock") {
-    const spoken=busy.text.slice(0,busy.spoken||0).trim();
+    // Only retain speech confirmed by the playback engine.
+    const spoken=busy.text.slice(0,busy.played||0).trim();
     cancel();
     if(spoken) addLine("mock",spoken+" …");
   }
@@ -1320,6 +1449,27 @@ function complete() {
   draw();
 }
 window.perch.on((m) => {
+  if (m.type==="auto-update") {
+    const status=$("updateStatus"), restart=$("restartUpdate");
+    if(m.state==="ready") {
+      if(status) status.textContent="Version "+m.version+" is ready. It will install when Perch closes.";
+      if(restart) restart.hidden=false;
+      notify("Perch "+m.version+" is ready to install when you close the app.");
+    } else if(m.state==="downloading" && status) status.textContent="Downloading version "+m.version+"…";
+    return;
+  }
+  if (m.type==="nvidia-benchmark-progress") {
+    const result=$("modelResults"), button=$("benchmarkNvidia");
+    if(result && button?.disabled) result.textContent="Testing NVIDIA models · "+m.completed+" / "+m.total+" completed…";
+    return;
+  }
+  if (m.type === "window-state") {
+    const button = $("maximize");
+    button.classList.toggle("maximized", m.maximized);
+    const label = m.maximized ? "Restore window" : "Maximize window";
+    button.title = label;
+    button.setAttribute("aria-label", label);
+  }
   if (testListener && m.ticket) { testListener(m); return; }
   if (m.type === "call-key") {
     if (!current || current.ended || ending || modal.open) return;
@@ -1474,9 +1624,18 @@ window.perch.on((m) => {
       btn = $(src),
       name = src === "mic" ? "Microphone" : String(prefs.system).startsWith("app:") ? "App audio" : "System audio";
     if (m.type === "level") {
+      const signal = signals[src];
+      if (signal) {
+        if (m.value > 0) signal.heard = true;
+        if (src === "mic" && !signal.heard && !signal.warned && Date.now() - signal.started > 8000) {
+          signal.warned = true;
+          notify("Microphone is open but no signal was detected. Check the input device and Windows microphone level.");
+        }
+      }
       btn.style.backgroundImage = "linear-gradient(90deg, #28b68a44 "+m.value+"%, transparent "+m.value+"%)";
     }
     if (m.type === "listening") {
+      signals[src] = { started: Date.now(), heard: false, warned: false };
       sourceState();
       btn.textContent = name + " on";
       btn.classList.add("active");
@@ -1505,6 +1664,7 @@ window.perch.on((m) => {
         }
       }
       delete audio[src];
+      delete signals[src];
       sourceState();
       delete partial[src];
       btn.style.backgroundImage = "";
@@ -1524,6 +1684,7 @@ window.perch.on((m) => {
   if (m.type === "fallback") {
     if(busy.spoken) speechSynthesis.cancel();
     busy.spoken=0;
+    busy.played=0;
     busy.text = "";
     $("stream")?.remove();
     notify("NVIDIA unavailable. Restarting with local Qwen.");
@@ -1565,8 +1726,6 @@ applyTheme();
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change",applyTheme);
 prune(prefs.retention);
 go();
-if (read("updates",false)) window.perch.manage("check").then(r => {
-  if (r.version && !current) notify(r.message+" See Settings to download.");
-});
+window.perch.manage("auto-updates",{enabled:read("updates",true)});
 send({ type: "init" });
 send({ type: "detect", value: !!prefs.detect });

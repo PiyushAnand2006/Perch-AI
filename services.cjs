@@ -232,3 +232,22 @@ async function syncAccount({repository,token,password,data}) {
   return result;
 }
 module.exports.syncAccount=syncAccount;
+
+async function visionStatus() {
+  const res=await fetch("http://127.0.0.1:11434/api/tags",{redirect:"error",signal:AbortSignal.timeout(5000)});
+  if(!res.ok)throw Error("Ollama unavailable.");
+  const data=await res.json();
+  if(!Array.isArray(data.models))throw Error("Invalid Ollama response.");
+  return data.models.some(m=>m.name==="gemma3:4b" || m.model==="gemma3:4b");
+}
+async function pullVision() {
+  const res=await fetch("http://127.0.0.1:11434/api/pull",{
+    method:"POST",redirect:"error",signal:AbortSignal.timeout(7200000),
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({model:"gemma3:4b",stream:false})
+  });
+  if(!res.ok)throw Error("Download failed.");
+  const data=await res.json();
+  if(data.status!=="success" || !(await visionStatus()))throw Error("Model not ready.");
+}
+Object.assign(module.exports,{visionStatus,pullVision});

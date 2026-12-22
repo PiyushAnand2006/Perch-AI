@@ -1,34 +1,23 @@
 Perch Desktop | Windows x64
 
-Run the installer with your normal Windows account. Allow 3 GB of free disk space.
-Open Perch from Start or your desktop. Python and Electron are included. Web downloads speech during setup.
-Start a session and enable microphone or system audio when you are ready.
-Choose Web (recommended), Lite or Offline. All install five speech languages.
-Web needs internet during setup. Lite and Offline bundle all speech packs.
-Select an App entry under System audio for process-tree capture. Refresh after restarting the app.
-Enable speaker separation with consent. Click a line to rename a speaker group.
-Live voice in practice enables the microphone. Use headphones and interrupt at any time. Use public HTTPS links for context.
-Optional diagram descriptions require a separate local Ollama with gemma3:4b.
-Lite uses NVIDIA or an optional verified Qwen download. Offline includes Qwen.
-Saved sessions and Library items use Windows profile encryption. Exports are plain text.
-In Settings keep Speech engine on Local, choose NVIDIA under AI answers,
-paste your NVIDIA key and save. NVIDIA receives question text, transcript excerpts
-and selected references for answers. Only the separate NVIDIA speech setting
-sends audio. Only record with permission.
-Use headphones for hands-free mock interviews and turn on the microphone.
-Folder sync is optional. Select a private synced folder and keep your passphrase.
-Update checks are optional. You can also use Open Releases with GitHub sign-in.
+Run the Web installer with your normal Windows account.
+Choose NVIDIA API for cloud speech and answers without downloading local models.
+Choose Local models to download speech packs, speaker recognition and Qwen during setup.
+Local models need roughly 1.4 GB of additional space and an internet connection to download.
+Switch modes later in Settings > Operating mode > Choose API or local models.
+
+For API mode, enter your NVIDIA key in the first-run guide. The key needs access to
+NVIDIA Parakeet speech and your chosen answer model. Cloud speech supports English.
+NVIDIA receives enabled audio clips, answer prompts and selected context.
+For local answers, restart Perch after downloading Qwen in the app.
+
+Open Perch from Start or your desktop. Start a session and enable microphone or system audio.
+Get participants' permission before recording or sending audio to cloud services.
+Local speaker grouping requires the optional local speech models.
+Saved sessions stay on this PC unless you choose to sync or export them.
+Automatic updates install on exit when enabled in Settings.
 Screen sharing can expose content. Check the participant view before sharing.
 
-Minimize to the bird with the minus button or click Perch during a call.
-Click the bird to return. Right-click it to stop audio or quit.
-Ctrl+Shift+H hides or restores Perch. Hiding does not stop audio.
-Quit before updating or uninstalling. Uninstall from Windows Settings > Apps.
-Uninstall keeps your local profile and saved sessions. Remove any saved key in Settings first.
-
+Minimize to the bird with the minus button. Click the bird to return.
+Close the window or right-click the bird to quit. Uninstalling retains your profile.
 Independent software. No ParakeetAI account or subscription is included.
-Models: Qwen2.5-1.5B-Instruct Q4_K_M by Qwen (Offline edition) and Vosk small
-en-us-0.15, hi-0.22, es-0.42, fr-0.22 and de-0.15 by Alpha Cephei.
-These models use Apache License 2.0. See Apache-2.0.txt.
-Electron and Chromium notices are alongside Perch.exe. Python and package licenses
-are under resources/app/.runtime with their respective runtimes and packages.

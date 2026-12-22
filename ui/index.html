@@ -38,14 +38,18 @@
       >
         Hide
       </button>
-      <button id="dock" title="Minimize to floating bird and keep the session running" aria-label="Minimize to floating bird">−</button>
-      <button
-        id="close"
-        aria-label="Stop audio and minimize to floating bird"
-        title="Stop audio and minimize to floating bird"
-      >
-        ×
-      </button>
+      <div class="window-controls" aria-label="Window controls">
+        <button id="dock" title="Minimize to floating bird" aria-label="Minimize to floating bird">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10"/></svg>
+        </button>
+        <button id="maximize" title="Maximize window" aria-label="Maximize window">
+          <svg class="maximize-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="1"/></svg>
+          <svg class="restore-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 5.5v-2h7v7h-2"/><rect x="3.5" y="5.5" width="7" height="7" rx="1"/></svg>
+        </button>
+        <button id="close" title="Quit Perch" aria-label="Quit Perch">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
+        </button>
+      </div>
     </div>
     <aside>
       <div class="brand">
@@ -61,7 +65,7 @@
       <nav>
         <button data-page="Sessions">Sessions</button
         ><button data-page="Library">Library</button
-        ><button data-page="Settings">Settings</button>
+        ><button data-page="Career">Career</button><button data-page="Settings">Settings</button>
       </nav>
       <div class="local"><i></i><span id="status">Starting engine…</span></div>
     </aside>
@@ -70,5 +74,6 @@
     <div id="notice" role="status" hidden></div>
     <script src="tools.js"></script>
     <script src="app.js"></script>
+    <script src="career.js"></script>
   </body>
 </html>

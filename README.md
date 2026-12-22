@@ -1,16 +1,20 @@
 # Perch AI
 
-**Live transcription, meeting notes and interview practice for Windows x64.** Follow both sides of a conversation, ask questions about the transcript and review your session afterward. All three installers support local transcription.
+**Live transcription, meeting notes and interview practice for Windows x64.** Follow both sides of a conversation, ask questions about the transcript and review your session afterward. The Web installer supports cloud and optional local transcription.
 
-**[Download Web Setup for Windows x64 · recommended](https://github.com/PiyushAnand2006/Perch-AI/releases/download/v1.3.0/Perch-Web-Setup-1.3.0-x64.exe)** · [All installers and checksums](https://github.com/PiyushAnand2006/Perch-AI/releases/tag/v1.3.0)
+**[Download Web Setup for Windows x64](https://github.com/PiyushAnand2006/Perch-AI/releases/download/v1.4.0/Perch-Web-Setup-1.4.0-x64.exe)** · [Release and checksum](https://github.com/PiyushAnand2006/Perch-AI/releases/tag/v1.4.0)
 
-Web installs Lite and fetches the speech packs during setup. Choose Offline if the first session needs to work without a connection or API key.
+Setup offers NVIDIA API mode with no local model downloads, or local mode with speech and Qwen downloaded during setup. Change the choice later in **Settings → Operating mode**.
 
 [Download](#download-and-install) · [Quick start](#first-session) · [Practice](#mock-interviews) · [Controls](#overlay-and-shortcuts) · [Privacy](#privacy-and-storage) · [Troubleshooting](#troubleshooting) · [Development](#development)
 
 ![Perch Sessions dashboard with New session, Mock interview and a sample saved interview](docs/screenshots/home.png)
 
-## New in 1.3.0
+## New in 1.4.0
+
+Perch checks GitHub for updates at startup and hourly while automatic updates are enabled. It downloads the matching installer in the background and installs it when Perch closes. Use **Settings → Restart to install update** to apply a ready update immediately. The restart closes active sessions and stops audio. Turn off automatic updates in Settings to prevent installation on exit. Development runs do not install updates.
+
+### From 1.3.0
 
 ### Capture a single app
 
@@ -22,7 +26,7 @@ Windows process loopback needs build 20348 or newer. It follows the selected pro
 
 With participant permission, enable **Separate other speakers locally**. Windows playback audio is grouped by voice using the Vosk speaker model. Longer utterances receive labels such as **Speaker 1**. Click a line to change its name, then select **Apply to all lines** to label future matches as well. The microphone stays labeled **You**.
 
-Voice vectors stay in memory during that capture only. Reconnecting starts new groups. Saved transcripts may contain speaker labels and names. Short phrases can be unlabeled. Similar voices, overlap, noise and mid-sentence changes can produce mistakes. Verify attribution before sharing notes. This feature does not authenticate a person's identity.
+Voice vectors stay in memory during the session and are cleared when the session ends. Reconnecting within the session reuses existing groups. Saved transcripts may contain speaker labels and names. Short phrases can be unlabeled. Similar voices, overlap, noise and mid-sentence changes can produce mistakes. Verify attribution before sharing notes. This feature does not authenticate a person's identity.
 
 ### Sync through a GitHub account
 
@@ -32,21 +36,15 @@ Perch stores one encrypted file, `perch-v1.sync`, on the default branch. GitHub 
 
 ## Download and install
 
-| Windows x64 installer | Size | Speech recognition | Answers, notes and coaching |
-| --- | ---: | --- | --- |
-| [**Web setup**](https://github.com/PiyushAnand2006/Perch-AI/releases/download/v1.3.0/Perch-Web-Setup-1.3.0-x64.exe) | 156 MB | Downloads five packs at setup | NVIDIA or optional Qwen download |
-| [Lite setup](https://github.com/PiyushAnand2006/Perch-AI/releases/download/v1.3.0/Perch-Lite-Setup-1.3.0-x64.exe) | 341 MB | Local or NVIDIA | NVIDIA or optional Qwen download |
-| [Offline setup](https://github.com/PiyushAnand2006/Perch-AI/releases/download/v1.3.0/Perch-Offline-Setup-1.3.0-x64.exe) | 1.46 GB | Local or NVIDIA | Bundled Qwen2.5 1.5B or NVIDIA |
+The Web installer contains the application runtime. Choose **NVIDIA API** for cloud transcription and answers, or **Local models** to download the five speech packs, speaker model and Qwen during setup. Local mode needs roughly 1.4 GB for models. Internet access is required for downloading models or using NVIDIA. API mode requires an NVIDIA key with access to the speech and answer endpoints.
 
-Web downloads another 214 MB (204 MiB) from Alpha Cephei and checks all five ZIPs before installation. The smaller EXE saves space on the initial download. Web and Lite have the same installed footprint and update channel. Lite bundles the speech packs. Offline bundles speech and Qwen. Allow 3 GB free. See the [Web installation guide](docs/web-installer.md) for cached setup.
-
-1. Sign in to GitHub with access to the private repository. Open the [v1.3.0 release](https://github.com/PiyushAnand2006/Perch-AI/releases/tag/v1.3.0) and download **one** installer and its matching `.sha256` file.
-2. Open PowerShell in the download folder. Change `Web` to `Lite` or `Offline` below if needed.
+1. Download the [v1.4.0 Web installer and checksum](https://github.com/PiyushAnand2006/Perch-AI/releases/tag/v1.4.0).
+2. Open PowerShell in the download folder.
 3. **Stop if the hashes differ.** The installers are unsigned. A matching hash checks file integrity but cannot establish publisher identity. Run the installer only if you trust its source.
 4. Open Perch from Start and choose the engines in **Settings**.
 
 ```powershell
-$file = 'Perch-Web-Setup-1.3.0-x64.exe'
+$file = 'Perch-Web-Setup-1.4.0-x64.exe'
 $expected = ((Get-Content "$file.sha256" -Raw).Trim() -split '\s+')[0]
 if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $expected) {
     throw 'Checksum mismatch. Do not run this installer.'
@@ -56,6 +54,9 @@ if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $expected) {
 
 ### Settings and review tools
 
+**NVIDIA model discovery** — Save your NVIDIA key in Settings, then choose **Fetch and test available models**. Perch requests the NVIDIA catalog and tests each model with the same synthetic chat prompt, with up to two requests in flight. Successful chat models are ranked by total response time in milliseconds. Expand the unsuccessful list for HTTP errors, timeouts and models that do not return chat text. Tests may consume quota and can take several minutes. Select **Use** beside a result, then **Save settings** to use that model for answers. Latency varies with service load and response length.
+
+
 - **Audio** — Test both devices in Settings. Try experimental English/Hindi recognition, noise reduction and echo control. Add vocabulary corrections one per line, such as `post grass=Postgres`. Enable simple punctuation or limit auto-answer to likely questions.
 - **Workspace** — Choose light, dark or system appearance, set panel width and select Ctrl+Enter, Ctrl+J or Ctrl+K for global answers. Set reusable instructions and a coding language for practice.
 - **Review** — Click a finalized transcript line to name its speaker. Clear the name to restore the source label. Enable local speaker separation to group voices automatically. Use **Report** in a finished session to print or save to PDF.
@@ -63,7 +64,7 @@ if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $expected) {
 
 ### Choose speech and answer engines
 
-On Web or Lite, choose **Settings → Download local Qwen** for local answers. Keep Perch open during the 1.12 GB download from Hugging Face. After verification, quit and reopen Perch and select Local. With Qwen available, enable local fallback to retry failed NVIDIA answers. Content already sent to NVIDIA cannot be recalled.
+Choose **Settings → Operating mode → Choose API or local models** to switch modes. Local mode downloads the speech packs and Qwen if needed. Keep Perch open during the 1.12 GB download from Hugging Face. After verification, quit and reopen Perch and select Local. With Qwen available, enable local fallback to retry failed NVIDIA answers. Content already sent to NVIDIA cannot be recalled.
 
 | Goal | Speech engine | Answer engine |
 | --- | --- | --- |
@@ -137,7 +138,7 @@ Drag the top bar to move the overlay. The chevron toggles the answer panel. **�
 | --- | --- |
 | Click **Perch** or minimize | A draggable bird replaces the window. A red dot indicates active audio. |
 | Click the bird | Restores the session. Right-click for **Stop audio**, **Hide icon** or **Quit Perch**. |
-| Close the window | Stops audio, cancels generation and keeps the session in memory behind the bird. |
+| Close the window | Quits Perch completely, including the floating bird and audio. |
 | Hide with Ctrl+Shift+H | Hides or restores Perch. **Audio continues while hidden.** |
 | End session | Opens review. Use **Quit Perch** to exit completely. |
 
@@ -164,7 +165,7 @@ Enable optional global call shortcuts in **Settings** to use call controls while
 | Data | Where it goes |
 | --- | --- |
 | Local audio | In-memory buffers for recognition. System audio can include other apps and alerts. |
-| NVIDIA speech | English clips up to about 25 seconds from each enabled source. Vosk supplies partial text. A request can finish after capture stops. |
+| NVIDIA speech | English clips up to about 12 seconds from each enabled source. A request can finish after capture stops. |
 | NVIDIA answers | Prompts, session title, transcript excerpts, selected reference text and submitted OCR text. This includes notes, feedback and mock interviews. |
 | Saved sessions and Library | Windows profile encryption protects saved sessions and Library entries under `%APPDATA%\Perch`. Exports are plain text. |
 | Remembered credentials | Electron safeStorage protects credentials under the Windows profile. Keep keys out of documents, screenshots and Git. |
@@ -179,7 +180,7 @@ In Settings choose a passphrase of at least 12 characters, click Choose folder a
 
 ## Updates
 
-Open Releases in Settings to use your GitHub account in a browser. For in-app checks of this private repository, supply a fine-grained GitHub token restricted to this repository with read-only Contents access. Check now verifies access. Only select Remember if you want Windows to protect a saved copy for startup checks. Remove access deletes it from this device. No update request runs at startup unless enabled. Downloads use the matching edition and are checked against the size and SHA-256 digest returned by GitHub. Confirm the installer source and quit Perch before manually running it. A digest check does not establish publisher identity.
+Automatic updates are enabled by default in packaged builds. Perch checks GitHub at startup and hourly, downloads the installer for the installed edition and stages it for the next quit. Choose **Restart to install update** in Settings to apply it now. Turn off automatic updates to prevent installation on exit. If the repository is private, save a fine-grained GitHub token restricted to this repository with read-only Contents access. **Remove access** deletes the saved token. Manual check and download remain available. Local builds are unsigned.
 
 Quit Perch before updating. To switch editions, uninstall the current edition through Windows Installed apps first. Uninstalling retains your profile.
 
@@ -192,15 +193,25 @@ Quit Perch before updating. To switch editions, uninstall the current edition th
 | Other speaker is missing | Match the output device to the meeting app. If it disconnects, accept the retry with the Windows default. |
 | Duplicate or inaccurate lines | Use headphones, confirm the speech language and reduce background noise. Small models can miss names and technical terms. |
 | Auto-answer stays idle | Try a finalized system-audio question and pause. Microphone-only practice uses separate controls. Try Ctrl+Enter. |
-| Lite transcribes but gives no answers | Check connectivity, NVIDIA key and model access. Download Qwen in Settings or install Offline. |
-| Cloud speech stops | Check connectivity and reconnect the source. Recognition falls back to local for that source after API errors. |
+| Transcription works but answers fail | Check connectivity, NVIDIA key and model access. Choose local models in Settings or select a working NVIDIA model. |
+| Cloud speech stops | Check connectivity and reconnect the source. Check the NVIDIA speech endpoint access, or switch to local models. |
 | Screen text is empty | Move the pointer to the right display, enlarge the text and retry. Paste the question manually for complex layouts. |
 | Perch ignores clicks | Press Ctrl+Shift+M to exit click-through. Relaunch if another app owns the shortcut. |
 | A session will not save | Export before leaving. Back up older entries before deleting them to free local storage. |
 
+## Career workspace
+
+Open **Career** from the sidebar.
+
+- **Resume** saves a structured résumé locally. Use **Print / PDF** to print or choose Microsoft Print to PDF. **Add to Library** opens an editable reference document for future sessions.
+- **Jobs** browses remote listings from Remotive on request. Filter by role, company or location, open the original listing, and save jobs to track status and notes. You can also add an HTTPS listing manually. Applying happens on the listing website.
+- **Headshot** crops an existing photo locally. Choose a photo, adjust zoom, drag the preview, then save the crop or download a JPEG. This tool does not generate a new AI portrait.
+
+The job feed requires internet and credits Remotive. Résumés, saved jobs and saved crops remain in the local profile.
+
 ## Current limits
 
-The live voice pipeline combines streaming text generation, Windows speech synthesis and continuous recognition. Interruptions depend on recognized speech and may lag. It does not reproduce a third-party hosted speech-to-speech model. Updates require manual installation. Local builds are unsigned.
+The live voice pipeline combines streaming text generation, Windows speech synthesis and continuous recognition. Interruptions depend on recognized speech and may lag. It does not reproduce a third-party hosted speech-to-speech model. Automatic updates install on exit or after an approved restart.
 
 ## Development
 
@@ -212,10 +223,12 @@ Use Windows x64, 64-bit Python 3.12 on PATH and at least 3 GB for the developmen
 git clone https://github.com/PiyushAnand2006/Perch-AI.git
 Set-Location Perch-AI
 python setup.py
+# Optional, for local model development and legacy bundled builds
+python setup.py --models
 & '.\Start Perch.cmd'
 ```
 
-Setup downloads dependencies and models under `.runtime`. With Node.js installed, `npm start` also launches the prepared runtime.
+Setup downloads runtime dependencies under `.runtime`. Use `--models` for optional local development models. With Node.js installed, `npm start` also launches the prepared runtime.
 
 ### Project map
 
@@ -252,9 +265,9 @@ Install 7-Zip and the Microsoft Visual C++ x64 runtime. After source setup, run 
 
 ```powershell
 python -m pip install Pillow
-python build_windows.py --web
+python build_windows.py  # default Web installer, no bundled models
 python build_windows.py --lite
-python build_windows.py
+python build_windows.py --offline  # legacy local-only packaging option
 python verify_setup.py Web
 # Uninstall the temporary Test Lite copy before verifying Lite.
 python verify_setup.py Lite

@@ -254,14 +254,15 @@ app.once("browser-window-created", (_, win) => {
       await run("$('forgetKey').click()");
       await wait("!prefs.cloud && !prefs.cloudAnswers");
       if (fs.existsSync(file)) throw Error("Key removal failed");
-      win.close();
+      await run("$('dock').click();true");
       await new Promise((r) => setTimeout(r, 350));
       if (win.isDestroyed() || win.isVisible())
-        throw Error("Close to launcher failed");
+        throw Error("Minimize to launcher failed");
       app.emit("second-instance");
       if (!win.isVisible()) throw Error("Window restore failed");
       console.log("Desktop, launcher and encrypted key tests passed");
-      app.quit();
+      app.once("will-quit",()=>console.log("Close quit Perch."));
+      win.close();
     } catch (e) {
       console.error(e);
       app.exit(1);

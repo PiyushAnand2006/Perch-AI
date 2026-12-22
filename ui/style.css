@@ -640,7 +640,21 @@ body.compact:has(#floatBars) main { display: block; padding: 1px; overflow: hidd
   font-size: 14px;
   user-select: none;
 }
-.floatRow:first-child { app-region: drag; }
+/* Native Electron drag regions keep the overlay movable in every view. */
+#floatBars .floatRow:first-child,
+#floatBars .grip {
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+#floatBars button,
+#floatBars input {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+#floatBars .grip {
+  min-width: 28px;
+  cursor: move;
+}
 .compact #floatBars #floatDock { padding: 0 7px 0 28px; background: url(bird.svg) left center / 25px auto no-repeat; font-weight: 700; }
 .floatRow .grip { text-align: center; font-size: 19px; color: #c8c8cd; }
 .compact #floatBars button, .compact:has(#floatBars) .pane button {
@@ -688,3 +702,51 @@ body.night:not(.compact) img { filter: invert(1) hue-rotate(180deg); }
   body > :not(#report) {display:none!important}
   #report {display:block;white-space:pre-wrap;overflow-wrap:anywhere;color:black;background:white}
 }
+
+/* Window chrome follows Windows control sizing and keyboard focus conventions. */
+#windowbar { padding-right: 0; }
+.window-controls {
+  display: flex;
+  height: 100%;
+  align-items: stretch;
+  app-region: no-drag;
+  border-radius: 0 13px 0 0;
+  overflow: hidden;
+}
+#windowbar .window-controls button {
+  width: 45px;
+  height: 100%;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  color: #505367;
+}
+.window-controls svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#windowbar .window-controls button:hover { background: #eceaf5; color: #29253d; }
+#windowbar .window-controls button:active { background: #ddd8ed; }
+#windowbar .window-controls #close:hover { background: #c42b42; color: white; }
+#windowbar .window-controls #close:active { background: #a82035; color: white; }
+.window-controls button:focus-visible { outline-offset: -4px; }
+.restore-icon, #maximize.maximized .maximize-icon { display: none; }
+#maximize.maximized .restore-icon { display: block; }
+body.pinned #maximize { display: none !important; }
+body.night #windowbar .window-controls button { color: #d9d8e5; }
+body.night #windowbar .window-controls button:hover { background: #393547; color: white; }
+body.night #windowbar .window-controls #close:hover { background: #c42b42; }
+
+.portrait-canvas { width: min(100%, 280px); height: auto; border: 1px solid var(--line); border-radius: 16px; background: var(--soft); }
+.career-card { padding: 16px; margin: 12px 0; border: 1px solid var(--line); border-radius: 14px; background: var(--surface, #fff); }
+.career-card h3, .career-card p { margin: 0 0 8px; }
+@media print {
+  #report h1, #report h2 { break-after: avoid; white-space: normal; }
+  #report p { white-space: pre-wrap; }
+}
+.portrait-canvas { touch-action: none; cursor: move; }
