@@ -74,10 +74,11 @@ class Format(c.Structure):
 
 
 class AppStream:
-    def __init__(self, device, receive):
+    def __init__(self, device, receive, frame_rate=10):
         _, pid, stamp = device.split(":")
         self.pid, self.stamp = int(pid), int(stamp)
         self.receive = receive
+        self.buffer_bytes = (44100 // frame_rate) * 4
         self.stop = threading.Event()
         self.ready = threading.Event()
         self.failure = None
@@ -158,7 +159,7 @@ class AppStream:
                     size = frames.value * 4
                     buf.extend(bytes(size) if flags.value & 2 else c.string_at(data, size))
                     call(capture, 4, (U,), frames)
-                    if len(buf) >= 17640:
+                    if len(buf) >= self.buffer_bytes:
                         if self.receive(bytes(buf), len(buf)//4, None, 0)[1]:
                             raise OSError("Application audio queue overflow.")
                         buf.clear()

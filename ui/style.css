@@ -750,3 +750,20 @@ body.night #windowbar .window-controls #close:hover { background: #c42b42; }
   #report p { white-space: pre-wrap; }
 }
 .portrait-canvas { touch-action: none; cursor: move; }
+
+/* Answer blocks share the same markup during streaming and review. */
+.entry.answer { overflow-wrap: anywhere; white-space: normal; }
+.entry.answer > b { margin-bottom: 6px; }
+.reply-lead, .reply-body { margin: 4px 0; }
+.reply-points { margin: 6px 0 2px; padding-left: 1.25em; }
+.reply-points li { padding-left: 2px; margin: 3px 0; }
+.reply-points li::marker { color: var(--purple); }
+.reply-section { display: grid; gap: 2px; margin-top: 8px; }
+.reply-section > strong:first-child { color: var(--purple); font-size: .9em; }
+.flow-path { display:flex; flex-wrap:wrap; align-items:center; list-style:none; padding:0; gap:8px 0; margin:12px 0 6px; }
+.flow-path li { position:relative; border:1px solid #9084ce75; border-radius:8px; padding:6px 10px; max-width:calc(100% - 26px); background:#9084ce17; font-size:.92em; font-weight:600; line-height:1.35; }
+.flow-path li + li { margin-left:26px; }
+.flow-path li + li::before { content:"→"; color:var(--purple); position:absolute; left:-21px; top:50%; transform:translateY(-50%); font-size:16px; }
+.compact:has(#floatBars) .reply-section { grid-template-columns:minmax(72px,auto) 1fr; gap:10px; }
+.compact:has(#floatBars) .reply-section > strong:first-child { max-width:120px; }
+.compact:has(#floatBars) .flow-path li { background:#c5baff14; }

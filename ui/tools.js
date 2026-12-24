@@ -1,7 +1,57 @@
 // Local helpers. No network or model calls from this module.
 function likelyQuestion(text) {
-  return /[?¿]|(?:^|[,.]\s*|^please\s+|^so\s+)(?:what|where|when|why|who|which|how|can|could|would|do|does|did|is|are|have|tell|describe|explain|design|write|implement|compare|show|walk|give|please|qué|cómo|cuándo|por qué|puedes|comment|pourquoi|quel|quelle|quand|pouvez|est-ce|was|wie|warum|wann|wer|können|क्या|क्यों|कैसे|कहाँ|कब|कौन|बताइए)(?:[ ,.?!]|$)/iu.test(text);
+  const phrase = text.trim().replace(/^(?:(?:okay|ok|great|right|thanks|thank you|alright|all right|now|well|so|and|then|um|uh|please|actually|next)[\s,.!:-]+)+/iu,"");
+  if (!/[\p{L}\p{N}]/u.test(phrase)) return false;
+  if (/[?¿？]/u.test(phrase)) return true;
+  if (/^(?:i(?:'d| would) like (?:you )?to|i(?:'m| am) curious|let['’]s (?:say|talk|discuss)|suppose|imagine|your task is to)\s/iu.test(phrase)) return true;
+  return /(?:^|[,.!:;]\s*|\s(?:so|and|then)\s+)(?:what(?:['’]s)?|where|when|why|who|which|how|can|could|would|will|should|do|does|did|is|are|have|has|tell|describe|explain|design|write|implement|compare|show|list|name|contrast|recommend|demonstrate|rewrite|draw|propose|evaluate|differentiate|walk|give|solve|outline|discuss|summarize|find|build|debug|define|calculate|qué|cómo|cuándo|por qué|puedes|comment|pourquoi|quel|quelle|quand|pouvez|est-ce|was|wie|warum|wann|wer|können|क्या|क्यों|कैसे|कहाँ|कब|कौन|बताइए)(?:[\s,.?!:-]|$)/iu.test(phrase);
 }
+
+function turnDelay(text, preference) {
+  const delay=[120,600,1200,2000].includes(preference) ? preference : 120;
+  // Recognition already waits for silence. Give incomplete clauses more time.
+  const dangling=/(?:[,;:]|\b(?:and|or|the|an?|to|for|of|if|when|because|with|about|explain|describe|how would you|can you|could you))\s*[.?]?\s*$/iu;
+  return dangling.test(text) ? Math.max(delay,900) : delay;
+}
+
+function acknowledgement(text) {
+  return /^(?:(?:ok(?:ay)?|yeah|yes|yep|uh|um|right|sure|great|fine|all right|good|mhm|mm hmm|thanks|thank you|got it|i see|makes sense|sounds good)(?:[\s,.!]+|$))+$/iu.test(text.trim());
+}
+
+// Search only documents attached to this session. Keep a small introduction
+// and rank the remaining excerpts by overlap with the latest request.
+function referenceContext(refs, query, limit=3000) {
+  const full = refs.join("\n");
+  if (full.length <= limit) return full;
+  const words = s => s.toLowerCase().match(/[\p{L}\p{M}\p{N}+#]+/gu) || [];
+  const terms = new Set(words(query).filter(w=>w.length>1 &&
+    !/^(the|an|to|for|how|why|what|with|in|and|is|was|it|of|you|your|me|about|please|can|do|did|would|could|tell|this|that|on|from|are|have)$/.test(w)));
+  const parts=[];
+  for (const ref of refs) {
+    let start=0;
+    while (start<ref.length) {
+      let end=Math.min(ref.length,start+540);
+      if (end<ref.length) {
+        const boundary=Math.max(ref.lastIndexOf("\n",end),ref.lastIndexOf(". ",end));
+        if (boundary>start+240) end=boundary+1;
+        else if(ref.lastIndexOf(" ",end)>start+240) end=ref.lastIndexOf(" ",end)+1;
+      }
+      const text=ref.slice(start,end).trim();
+      const score=[...new Set(words(text))].filter(word=>terms.has(word)).length;
+      if(text) parts.push({text,score,index:parts.length,first:start===0});
+      start=end;
+    }
+  }
+  const chosen=[];
+  let remaining=limit;
+  for(const part of parts.sort((a,b)=>b.score-a.score || Number(b.first)-Number(a.first) || a.index-b.index)) {
+    if(remaining<60) break;
+    chosen.push({...part,text:part.text.slice(0,remaining)});
+    remaining-=part.text.length+2;
+  }
+  return chosen.sort((a,b)=>a.index-b.index).map(p=>p.text).join("\n\n");
+}
+
 function polish(text, prefs) {
   let t = text.trim();
   for (const rule of (prefs.vocabulary || "").split("\n")) {
@@ -26,13 +76,14 @@ function setupGuide() {
   dialog("Set up Perch", `
     <p>Choose how Perch handles speech and answers. You can change this later in Settings.</p>
     ${select("setupEngine","Operating mode",[
-      ["nvidia","NVIDIA API · no local models"],
+      ["mixed","Local speech + NVIDIA answers"],
+      ["nvidia","NVIDIA speech + answers · no downloads required"],
       ["local","Local models · download speech and Qwen"]
-    ],prefs.cloud || prefs.cloudAnswers ? "nvidia" : "local")}
+    ],prefs.cloud ? "nvidia" : prefs.cloudAnswers || !window.perch.localModel ? "mixed" : "local")}
     <div id="setupKeyArea"><label>NVIDIA API key
       <input id="setupKey" type="password" autocomplete="off" placeholder="nvapi-…">
     </label><small id="setupKeyStatus">Checking saved key…</small>
-    <p class="hint">NVIDIA receives audio clips for transcription, plus answer prompts and selected context. An internet connection is required.</p></div>
+    <p class="hint" id="setupPrivacy"></p></div>
     <p class="hint" id="setupLocalInfo">Downloads five speech languages, the speaker model and Qwen 2.5 (about 1.4 GB). Local mode runs on this PC.</p>
     <p id="setupResult" role="status"></p>
   `, "Save choice", () => {
@@ -42,22 +93,25 @@ function setupGuide() {
     submit.disabled=true;
     (async()=>{
       try {
-        if(engine==="nvidia") {
+        if(engine!=="local") {
           const saved=await window.perch.key(key ? "save" : "status",key);
           if(saved.error || !saved.saved) throw Error(saved.error || "Enter an NVIDIA API key first.");
-        } else {
-          result.textContent="Downloading local speech models. Keep Perch open…";
+        }
+        if(engine!=="nvidia") {
+          result.textContent="Checking and preparing local speech models. Keep Perch open…";
           const speech=await window.perch.manage("speech-download");
           if(speech.error || !speech.installed) throw Error(speech.error || "Speech models unavailable.");
-          if(!window.perch.localModel) {
+          if(engine==="local" && !window.perch.localModel) {
             result.textContent="Downloading Qwen. Keep Perch open…";
             const answer=await window.perch.manage("model");
             if(answer.error || !answer.message?.includes("verified")) throw Error(answer.error || answer.message || "Download failed.");
           }
         }
-        const api=engine==="nvidia";
-        const next={...prefs,cloud:api,cloudAnswers:api,fallback:false,
-          nvidiaModel:api ? "nvidia/nemotron-3.5-lightning-30b-a3b" : "",smallModel:false};
+        if(!form.isConnected || !modal.open) return;
+        const api=engine!=="local";
+        const next={...prefs,cloud:engine==="nvidia",cloudAnswers:api,fallback:false,
+          speechLanguage:engine==="nvidia" ? "en" : (prefs.speechLanguage || "en"),
+          nvidiaModel:prefs.nvidiaModel || (prefs.smallModel ? "google/gemma-3-4b-it" : "nvidia/nemotron-3.5-lightning-30b-a3b")};
         if(!store("preferences",next)) throw Error("Could not save settings.");
         prefs=next;
         if(!form.isConnected) return;
@@ -70,10 +124,14 @@ function setupGuide() {
     return false;
   });
   const update=()=>{
-    const local=$("setupEngine").value==="local";
-    $("setupKeyArea").hidden=local;
-    $("setupLocalInfo").hidden=!local;
-    modal.querySelector(".primary").textContent=local ? "Install and select local models" : "Save API choice";
+    const mode=$("setupEngine").value;
+    $("setupKeyArea").hidden=mode==="local";
+    $("setupPrivacy").textContent=mode==="mixed"
+      ? "Audio stays on this PC. NVIDIA receives answer prompts, transcript excerpts and selected context. Only speech models are required locally (about 230 MB)."
+      : "NVIDIA receives English audio clips, answer prompts, transcript excerpts and selected context.";
+    $("setupLocalInfo").hidden=mode!=="local";
+    modal.querySelector(".primary").textContent=mode==="local" ? "Use local models" :
+      mode==="mixed" && !window.perch.speechReady ? "Download speech and save" : "Save choice";
   };
   $("setupEngine").onchange=update; update();
   const status=$("setupKeyStatus");

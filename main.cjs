@@ -108,13 +108,26 @@ else {
           catch (err) { return {error:err.message?.startsWith("NVIDIA ") ? err.message : "NVIDIA catalog connection failed or timed out."}; }
           finally { benchmarking=false; }
         }
+        if(action==="test-speech") {
+          const key=await savedKey();
+          if(!key) return {error:"Save your NVIDIA key first."};
+          return new Promise(resolve=>{
+            const child=execFile(python,["-B",path.join(__dirname,"engine.py"),"--speech-check"],
+              {windowsHide:true,timeout:35000,encoding:"utf8"},(error,stdout)=>{
+                try { if (!error) return resolve(JSON.parse(stdout)); } catch {}
+                resolve({error:"Speech test failed. Check Windows speech and your connection."});
+              });
+            child.stdin.on("error",()=>{});
+            child.stdin.end(key+"\n"+nvidiaModels.sampleQuestion().text+"\n");
+          });
+        }
         if(action==="test-nvidia") {
           const key=await savedKey();
           if(!key) return {error:"Save your NVIDIA key first."};
           try {
             const model=nvidiaModels.validModelId(input.model) ? input.model : input.small ? nvidiaModels.SMALL : nvidiaModels.DEFAULT;
             const result=await nvidiaModels.testModel(key,model);
-            return result.error ? {error:result.error} : {message:"NVIDIA answer model responded in "+result.ms+" ms."};
+            return result.error ? {error:result.error} : {message:"First NVIDIA answer text in "+result.ms+" ms."};
           } catch { return {error:"NVIDIA connection failed or timed out."}; }
         }
         if(action==="jobs") return {jobs:await require("./career.cjs").jobs()};
@@ -678,12 +691,16 @@ else {
           send({ ...data, key });
           break;
         }
+        case "forget-turn":
         case "speaker-reset":
           send(data);
           break;
         case "stop":
           pending.delete(data.source);
           send(data);
+          break;
+        case "prepare-local":
+          if (hasLocal && !data.cloud) send(data);
           break;
         case "generate": {
           const epoch = ++generationEpoch;

@@ -11,7 +11,7 @@ The **Start Perch.cmd** development launcher uses Python 3.12 from PATH. Perch i
 1. Open **Library** and paste your résumé or import a text-based PDF, DOCX, TXT or Markdown document. Check the extracted text. The importer reads up to 30 PDF pages and keeps the first 30,000 characters per document.
 2. Choose **New session** for an interview or meeting, or **Mock interview** for spoken practice. Enter a role, add context and select relevant documents. Turn off saving for a temporary session.
 3. With participants' permission, turn on **Microphone** for your voice and **System audio** for the other side. The latter hears all audio on the chosen output, including other apps. Headphones help keep voices separate. Both sources start off. You can test without audio by adding a line as Other.
-4. **Auto-answer** waits for finalized system speech and a short pause. It waits for an active request to finish and for five seconds after a manual answer. Resumed system speech cancels a pending trigger. Stopping a source saves the last words without treating that forced stop as a question. Use **Answer** or Ctrl+Enter to ask directly. Esc stops generation. In a mock interview, add your response, then choose **Get feedback** or **Next question**.
+4. **Auto-answer** waits for finalized system speech and a short pause. It waits for an active request to finish and allows 450 ms after manual submission in fast mode, or five seconds with fast mode off. Resumed system speech cancels a pending trigger. Stopping a source saves the last words without treating that forced stop as a question. Use **Answer** or Ctrl+Enter to ask directly. Esc stops generation. In a mock interview, add your response, then choose **Get feedback** or **Next question**.
 5. **Read screen** uses Windows OCR on the screen containing the pointer, including visible app windows. Review the extracted text before asking. Optional diagram descriptions require a separate local Ollama with gemma3:4b. Live sessions open in an always-on-top overlay. **Overlay** switches between this layout and the regular window. **Opacity** changes appearance only. Perch asks Windows to exclude the app window from supported screen captures in both layouts. Verify the actual sharing preview before relying on this. Other capture paths, separate system dialogs and notifications may be visible.
 6. **End session** opens review. Generate notes, ask follow-ups, or export a text copy. Temporary sessions disappear when closed. Search the dashboard by role or company. Under **Active calls**, edit setup without losing the transcript or resume with audio off. Under **Past calls**, open a saved review.
 
@@ -21,7 +21,7 @@ See [new features and usage](README.md#settings-and-review-tools).
 
 ## Version 1.1.0
 
-Both editions bundle five local speech models. Choose one language in Settings before entering the call. NVIDIA speech remains English only.
+Local speech is available as a separate download. Choose one language in Settings before entering the call. NVIDIA speech remains English only.
 
 - Choose a résumé from Library, select additional documents, and import a job description or agenda from a text-based PDF, DOCX, Markdown or text file. Review the 3,000-character context before starting.
 - Answer length, tone, format, language, STAR and paragraph filler preferences carry over to new sessions. Instructions, résumé selection and reference documents stay session-specific. Answer language is independent of speech language.
@@ -48,7 +48,7 @@ For text-only use of NVIDIA, keep **Speech engine** set to **Local**, select **N
 
 Get an API key from [NVIDIA Parakeet CTC](https://build.nvidia.com/nvidia/parakeet-ctc-1_1b-asr/api). In **Settings → Transcription**, choose **NVIDIA Parakeet**, paste the key and save. Perch encrypts it using Electron safeStorage in the current Windows profile. **Remove key** deletes the stored credential and returns to local transcription. Revoke a key through NVIDIA if it has been exposed.
 
-With NVIDIA speech enabled, Vosk still supplies partial text and detects pauses. Perch sends English speech clips of up to about 25 seconds from each enabled source to NVIDIA over HTTPS for final recognition. That includes other sounds on the selected output. Get permission for cloud processing first. Turning off session saving does not turn off transmission. Network or API errors fall back to local speech for that source until you reconnect it. Stopping a source may leave a request already in flight. The answer provider is independent.
+With NVIDIA speech enabled, local English speech models can supply partial text. With fast replies enabled, Perch uses a local transcript if a system audio clip takes longer than 700 ms to transcribe. Perch sends English speech clips of up to about 12 seconds from each enabled source to NVIDIA over HTTPS for final recognition. That includes other sounds on the selected output. Get permission for cloud processing first. Turning off session saving does not turn off transmission. Network or API errors fall back to local speech when installed. Without it, reconnect after resolving the error. Stopping a source may leave a request already in flight. The answer provider is independent.
 
 ## Data and limits
 
@@ -80,8 +80,8 @@ Run `node --test test_services.cjs` for sync and update integrity. Run `python t
 
 Run these commands from PowerShell in the project directory. Each uses an isolated temporary session and saves no transcript or audio.
 
-- `.runtime\electron\electron.exe hardware.cjs --voice` opens the real microphone for 12 seconds. Say “What is the capital of France?” at the cue. The check looks for “capital” or “France” in a final recognition event.
-- `.runtime\electron\electron.exe hardware.cjs` opens the microphone and speaker loopback, plays that question, checks that an automatic answer starts before stopping audio, and looks for “Paris” in a single answer.
+- `.runtime\electron\electron.exe hardware.cjs --voice` opens the real microphone for 12 seconds. Read the rotating sample question at the cue. The check looks for topic words in the final transcript.
+- `.runtime\electron\electron.exe hardware.cjs` opens the microphone and speaker loopback, plays a synthetic question, checks that an automatic answer starts before stopping audio, and looks for relevant words in a single answer. Review answer quality separately.
 - `.runtime\electron\electron.exe hardware.cjs --privacy` uses a synthetic marker, temporarily disabling protection on the test window for the positive control. It compares desktop capture pixel counts in memory. This tests the local Electron capture path only.
 
 ## Sharing checks on this PC

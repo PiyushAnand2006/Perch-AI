@@ -4,6 +4,7 @@ const { promisify } = require("node:util");
 const fs = require("node:fs");
 const assert = require("node:assert/strict");
 const path = require("node:path");
+const sample = require("./nvidia-models.cjs").sampleQuestion();
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const profile = path.resolve(
   process.argv.includes("--preview")
@@ -101,7 +102,7 @@ app.once("browser-window-created", (_, win) => {
     try {
       await wait("document.body.classList.contains('ready')");
       await run(
-        "go();$('start').click();$('title').value='Audio test';$('save').checked=false;$('auto').checked=true;modal.querySelector('form').requestSubmit();window.metrics={};window.perch.on(m=>{if(m.type==='error'||m.type==='offline')metrics.error=m.message||m.type;if(m.source){const k=m.source+'_'+m.type;metrics[k]=(metrics[k]||0)+1;if(m.type==='final'&&/capital|france/i.test(m.text))metrics[m.source+'Match']=true}if(m.type==='token')metrics.tokens=(metrics.tokens||0)+1});true",
+        "window.sample="+JSON.stringify(sample)+";go();$('start').click();$('title').value='Audio test';$('save').checked=false;$('auto').checked=true;modal.querySelector('form').requestSubmit();window.metrics={};window.perch.on(m=>{if(m.type==='error'||m.type==='offline')metrics.error=m.message||m.type;if(m.source){const k=m.source+'_'+m.type;metrics[k]=(metrics[k]||0)+1;if(m.type==='final'&&new RegExp(sample.heard,'i').test(m.text))metrics[m.source+'Match']=true}if(m.type==='token')metrics.tokens=(metrics.tokens||0)+1});true",
       );
       await delay(500);
       if (process.argv.includes("--preview")) {
@@ -161,7 +162,7 @@ app.once("browser-window-created", (_, win) => {
       console.log(await run("metrics"));
       if (process.argv.includes("--voice")) {
         await run(
-          "document.querySelector('h1').textContent='Speak now • 12 seconds';notify('Speak now: What is the capital of France?');true",
+          "document.querySelector('h1').textContent='Speak now • 12 seconds';notify('Speak now: '+sample.text);true",
         );
         console.log("Listening for 12 seconds");
         await delay(12000);
@@ -181,10 +182,11 @@ app.once("browser-window-created", (_, win) => {
           "-NoProfile",
           "-NonInteractive",
           "-Command",
-          "Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Rate=-1; $s.Speak('What is the capital of France?'); $s.Dispose()",
+          "Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Rate=-1; $s.Speak($env:PERCH_SAMPLE_QUESTION); $s.Dispose()",
         ],
-        { windowsHide: true, timeout: 9000 },
+        { windowsHide: true, timeout: 9000, env:{...process.env,PERCH_SAMPLE_QUESTION:sample.text} },
       );
+      console.log("Sample",sample.text);
       const end = Date.now();
       await wait("metrics.tokens || metrics.error", 10000);
       const live = await run(
@@ -199,7 +201,7 @@ app.once("browser-window-created", (_, win) => {
         throw Error("System speech missing");
       await wait("current.answers.length>0", 45000);
       const result = await run(
-        "({correct:/paris/i.test(current.answers[0].text),recognizedQuestion:current.lines.some(l=>l.source==='system' && /capital of france/i.test(l.text)),answers:current.answers.length, saved:localStorage.sessions!=null, ...metrics})",
+        "({correct:new RegExp(sample.expected,'i').test(current.answers[0].text),recognizedQuestion:current.lines.some(l=>l.source==='system' && new RegExp(sample.heard,'i').test(l.text)),answers:current.answers.length, saved:localStorage.sessions!=null, ...metrics})",
       );
       console.log(
         "Result",

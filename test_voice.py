@@ -87,6 +87,19 @@ $file.Close()
         rec.Reset()
     assert labels==[1,2,1,2],labels
 
+    # Retry the first synthetic question through the real preview recognizer
+    # with a simulated provider outage. No test audio leaves the computer.
+    with wave.open(str(folder/"0.wav")) as f:
+        sample = np.frombuffer(f.readframes(f.getnframes()) + bytes(32000),dtype="<i2")
+    events=[]
+    with patch.object(engine,"parakeet",side_effect=ValueError("NVIDIA HTTP 503")):
+        engine.cloud_speech(np.array_split(sample,43),lambda k,**d:events.append((k,d)),
+                            "test",engine.SpeakerGroups(),threading.Event())
+    recovered=" ".join(d["text"] for k,d in events if k=="final")
+    print("Offline recovery:",recovered)
+    assert "technical decision" in recovered and any(k=="partial" for k,d in events)
+    assert any(k=="final" and d["speaker"]==1 for k,d in events)
+
     # Feed real app audio through the same pipeline used by the desktop app.
     engine.model = engine.vosk.Model(str(engine.ROOT/"vosk-model-small-en-us-0.15"))
     player = subprocess.Popen([sys.executable, "-c",
@@ -106,7 +119,7 @@ $file.Close()
     timer.start()
     try:
         with patch.object(engine,"emit",on_event):
-            engine.capture("system",device,"check",stop,speakers=True)
+            engine.capture("system",device,"check",stop,speakers=True,fast=True)
     finally:
         timer.cancel()
         player.stdin.close()

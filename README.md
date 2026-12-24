@@ -2,7 +2,7 @@
 
 **Live transcription, meeting notes and interview practice for Windows x64.** Follow both sides of a conversation, ask questions about the transcript and review your session afterward. The Web installer supports cloud and optional local transcription.
 
-**[Download Web Setup for Windows x64](https://github.com/PiyushAnand2006/Perch-AI/releases/download/v1.4.0/Perch-Web-Setup-1.4.0-x64.exe)** · [Release and checksum](https://github.com/PiyushAnand2006/Perch-AI/releases/tag/v1.4.0)
+**[Download Web Setup for Windows x64](https://github.com/PiyushAnand2006/Perch-AI/releases/download/v1.5.0/Perch-Web-Setup-1.5.0-x64.exe)** · [Release and checksum](https://github.com/PiyushAnand2006/Perch-AI/releases/tag/v1.5.0)
 
 Setup offers NVIDIA API mode with no local model downloads, or local mode with speech and Qwen downloaded during setup. Change the choice later in **Settings → Operating mode**.
 
@@ -10,11 +10,19 @@ Setup offers NVIDIA API mode with no local model downloads, or local mode with s
 
 ![Perch Sessions dashboard with New session, Mock interview and a sample saved interview](docs/screenshots/home.png)
 
-## New in 1.4.0
+## New in 1.5.0
+
+- **Follow-ups** can refer to earlier suggestions and what you said. Ask about the second option, expand on it, then change topics.
+- **Answer formats** include Script + bullets, Full script and Bullet points. STAR answers, code blocks and system design diagrams appear as the model responds.
+- **Fast replies** use smaller audio frames and reuse local model context. NVIDIA model tests now rank time to first answer text.
+
+Read the [release notes](RELEASE_NOTES.md) for installation, testing and known limitations.
+
+### Updating Perch
 
 Perch checks GitHub for updates at startup and hourly while automatic updates are enabled. It downloads the matching installer in the background and installs it when Perch closes. Use **Settings → Restart to install update** to apply a ready update immediately. The restart closes active sessions and stops audio. Turn off automatic updates in Settings to prevent installation on exit. Development runs do not install updates.
 
-### From 1.3.0
+## Working with sessions
 
 ### Capture a single app
 
@@ -38,13 +46,13 @@ Perch stores one encrypted file, `perch-v1.sync`, on the default branch. GitHub 
 
 The Web installer contains the application runtime. Choose **NVIDIA API** for cloud transcription and answers, or **Local models** to download the five speech packs, speaker model and Qwen during setup. Local mode needs roughly 1.4 GB for models. Internet access is required for downloading models or using NVIDIA. API mode requires an NVIDIA key with access to the speech and answer endpoints.
 
-1. Download the [v1.4.0 Web installer and checksum](https://github.com/PiyushAnand2006/Perch-AI/releases/tag/v1.4.0).
+1. Download the [v1.5.0 Web installer and checksum](https://github.com/PiyushAnand2006/Perch-AI/releases/tag/v1.5.0).
 2. Open PowerShell in the download folder.
 3. **Stop if the hashes differ.** The installers are unsigned. A matching hash checks file integrity but cannot establish publisher identity. Run the installer only if you trust its source.
 4. Open Perch from Start and choose the engines in **Settings**.
 
 ```powershell
-$file = 'Perch-Web-Setup-1.4.0-x64.exe'
+$file = 'Perch-Web-Setup-1.5.0-x64.exe'
 $expected = ((Get-Content "$file.sha256" -Raw).Trim() -split '\s+')[0]
 if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $expected) {
     throw 'Checksum mismatch. Do not run this installer.'
@@ -54,7 +62,7 @@ if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $expected) {
 
 ### Settings and review tools
 
-**NVIDIA model discovery** — Save your NVIDIA key in Settings, then choose **Fetch and test available models**. Perch requests the NVIDIA catalog and tests each model with the same synthetic chat prompt, with up to two requests in flight. Successful chat models are ranked by total response time in milliseconds. Expand the unsuccessful list for HTTP errors, timeouts and models that do not return chat text. Tests may consume quota and can take several minutes. Select **Use** beside a result, then **Save settings** to use that model for answers. Latency varies with service load and response length.
+**NVIDIA model discovery** — Save your NVIDIA key in Settings, then choose **Fetch and test available models**. Perch picks a fresh synthetic question for each run and asks all models that question, with up to two requests in flight. Models are ranked by milliseconds to first visible answer text. The timer excludes reasoning-only output and stops at the first nonblank text. For a non-streaming response the timer includes the whole reply. Expand the unsuccessful list for HTTP errors, timeouts and models that do not return chat text. Tests may consume quota and can take several minutes. Select **Use** beside a result, then **Save settings** to use that model for answers. Latency varies with service load and response length.
 
 
 - **Audio** — Test both devices in Settings. Try experimental English/Hindi recognition, noise reduction and echo control. Add vocabulary corrections one per line, such as `post grass=Postgres`. Enable simple punctuation or limit auto-answer to likely questions.
@@ -64,12 +72,34 @@ if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $expected) {
 
 ### Choose speech and answer engines
 
-Choose **Settings → Operating mode → Choose API or local models** to switch modes. Local mode downloads the speech packs and Qwen if needed. Keep Perch open during the 1.12 GB download from Hugging Face. After verification, quit and reopen Perch and select Local. With Qwen available, enable local fallback to retry failed NVIDIA answers. Content already sent to NVIDIA cannot be recalled.
+In the current source build, open **Settings → Operating mode → Choose API or local models**.
+
+- **Local speech + NVIDIA answers** downloads the speech packs if needed. Audio stays on this PC. NVIDIA receives the answer prompt, relevant transcript excerpts and selected reference material. This mode does not require Qwen or NVIDIA speech access.
+- **NVIDIA speech + answers** works without downloaded models. **Test NVIDIA speech** rotates synthetic English questions and shows the expected sentence beside the recognized text. When local English speech is installed, Perch previews speech immediately and uses local text if cloud recognition fails. Reconnect the source to retry NVIDIA.
+- **Local models** uses Vosk and Qwen on this PC.
+
+**Auto-answer** considers the other speaker's consecutive fragments together and ignores short acknowledgments. The default delay after recognition is 0.12 seconds. Saved delays of 0.6, 1.2 or 2 seconds are respected. Some unfinished phrases get at least 0.9 seconds. Choose a longer delay if the speaker often pauses mid-question. **Limit auto-answer to likely questions and requests** uses text patterns and can miss indirect requests. The Answer button remains available. Perch searches attached references for matching passages within 3,000 characters, or 1,100 for fast local answers.
+
+### Follow-ups and structured answers
+
+Choose **Script + bullets** for a spoken opening with supporting points, **Full script** for connected sentences or **Bullet points** for quick scanning. Older Balanced and Paragraph sessions still open. Enable **Use the STAR method** for behavioral questions and attach a real example. Perch asks for the situation, task, action and result. Check facts before relying on suggestions.
+
+Spoken and typed questions share session history. Try asking for two alternatives and then asking about the second one. Perch looks for numbered points, list items and short references such as the former or latter. Browse to an older answer and type a follow-up to target it. The microphone transcript can supply what you actually said. A new independent question starts a new topic. Perch uses bounded excerpts, so ambiguous references and recognition errors can still require clarification.
+
+Technical questions request an explanation. Coding answers request an approach, code, complexity and a test. System design prompts request an arrow-separated data path, displayed as a flow diagram when recognized. Answer formatting streams locally without another model call. Model compliance varies. Review generated code and diagram connections before use.
+
+### Faster live replies
+
+In **Settings**, enable **Prioritize fast replies** and choose **Quick**. New sessions use these defaults unless you saved a different delay. Fast mode processes system and selected-app audio in 40 ms frames. Local recognition can finalize after about 400 ms of quiet when it has already recognized words. NVIDIA speech uses clips over HTTPS with a 440 ms silence threshold. With a local preview available, Perch can use that text if the cloud result takes over 700 ms. Late replies cannot start duplicate answers. Cloud-only speech still requires a network response.
+
+Fast mode starts local model preparation during setup for a session, shortens the live prompt and skips extra reasoning for Nemotron 3.5 Lightning. For local interview answers, Perch omits older transcript text when an English question appears self-contained. Short follow-ups and meetings retain recent context. Turn fast replies off for more context or for cloud transcription without the short timeout. Use **Vocabulary corrections** for misheard terms. **Answer** or **Ctrl+Enter** can submit a partial transcript before recognition finishes. The final words may differ. For low latency with NVIDIA answers, choose **Local speech + NVIDIA answers** to avoid the separate speech upload.
+
+For local answers, keep Perch open during the 1.12 GB Qwen download from Hugging Face. After verification, quit and reopen Perch and select Local. With Qwen available, enable local fallback to retry failed NVIDIA answers. Content already sent to NVIDIA cannot be recalled.
 
 | Goal | Speech engine | Answer engine |
 | --- | --- | --- |
-| Work entirely offline | Local | Local Qwen, bundled or downloaded |
-| Keep audio local and use NVIDIA for answers | Local | NVIDIA Gemma 3 12B or 4B |
+| Work entirely offline | Local | Local Qwen |
+| Keep audio local and use NVIDIA for answers | Local | NVIDIA model tested in Settings |
 | Use NVIDIA for final English transcripts | NVIDIA Parakeet | Choose independently according to edition |
 
 Local speech supports **English, Hindi, Spanish, French and German**. Select the spoken language before the session. You can independently choose the response language, for example English speech with Hindi answers.
@@ -109,7 +139,7 @@ Get permission to transcribe and use AI. Follow the meeting or assessment rules.
 | System audio | Everything playing on the selected output | Play a sample through the device used by the meeting app. |
 | Both | Input and playback together | Use headphones to reduce duplicate lines. |
 
-**Auto-answer** waits for finalized system speech and a pause. Resumed speech cancels a pending trigger. Perch waits for any current request to finish and for five seconds after a manual answer. Stopping a source can finalize text without triggering an answer. Press **Esc** to cancel generation.
+**Auto-answer** waits for finalized system speech and a pause. Resumed speech cancels a pending trigger. Perch waits for any current request to finish and allows 450 ms after manual submission in fast mode, or five seconds with fast mode off. Stopping a source can finalize text without triggering an answer. Press **Esc** to cancel generation.
 
 **Screenshot / Read screen** uses Windows OCR on the display under the pointer. Review the preview, remove unrelated text and correct errors before submitting. The image stays local. Submitted text goes to the selected answer engine. Drag over the preview to read a region. For diagrams, install Ollama separately and run `ollama pull gemma3:4b`. With Ollama running locally, choose **Describe preview**. This passes the displayed preview to the local service on port 11434 and replaces the draft OCR text with a description. Review it before use. The optional vision model is separate from Qwen and requires additional storage.
 
@@ -194,7 +224,7 @@ Quit Perch before updating. To switch editions, uninstall the current edition th
 | Duplicate or inaccurate lines | Use headphones, confirm the speech language and reduce background noise. Small models can miss names and technical terms. |
 | Auto-answer stays idle | Try a finalized system-audio question and pause. Microphone-only practice uses separate controls. Try Ctrl+Enter. |
 | Transcription works but answers fail | Check connectivity, NVIDIA key and model access. Choose local models in Settings or select a working NVIDIA model. |
-| Cloud speech stops | Check connectivity and reconnect the source. Check the NVIDIA speech endpoint access, or switch to local models. |
+| Cloud speech stops | Check connectivity and reconnect the source. Check speech access with **Test NVIDIA speech**, or switch to local speech. |
 | Screen text is empty | Move the pointer to the right display, enlarge the text and retry. Paste the question manually for complex layouts. |
 | Perch ignores clicks | Press Ctrl+Shift+M to exit click-through. Relaunch if another app owns the shortcut. |
 | A session will not save | Export before leaving. Back up older entries before deleting them to free local storage. |
@@ -247,7 +277,9 @@ Run after setup. Service tests need Node.js. Smoke tests replace session data in
 ```powershell
 python test_app.py
 python test_voice.py
-node --test test_services.cjs
+python test_cloud_segments.py
+node --test test_services.cjs test_nvidia_models.cjs test_auto_updates.cjs test_answers.cjs
+.\.runtime\electron\electron.exe conversation_smoke.cjs
 .\.runtime\electron\electron.exe voice_smoke.cjs
 .\.runtime\electron\electron.exe smoke.cjs --layout
 .\.runtime\electron\electron.exe smoke.cjs

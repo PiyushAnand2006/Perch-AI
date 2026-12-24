@@ -61,6 +61,7 @@ let historyRows = read("sessions", []),
     system: "",
     save: true,
     auto: false,
+    questions: true,
     voice: true,
     cloud:window.perch.initialMode==="api",
     cloudAnswers:window.perch.initialMode==="api",
@@ -75,6 +76,7 @@ let current,
   timer,
   noticeTimer,
   autoTimer,
+  pendingTurn = "",
   manual = 0,
   ending = false;
 const audio = {},
@@ -370,7 +372,7 @@ function settings() {
       ],
       prefs.cloud ? "nvidia" : "local",
     )}
-    <p class="hint">Local keeps audio on this PC. NVIDIA Parakeet sends speech clips to NVIDIA for final text.</p>
+    <p class="hint">Local keeps audio on this PC. NVIDIA receives English speech clips. Install local speech for live previews and a backup transcript if NVIDIA fails.</p>
     ${select("speechLanguage","Speech language",languages,prefs.speechLanguage || "en")}
     <h2>AI answers</h2>
     ${window.perch.localModel ? "<small>Qwen 2.5 · 1.5B installed</small>" : '<button type="button" id="getModel">Download local Qwen from Hugging Face · 1.12 GB</button>'}
@@ -385,10 +387,12 @@ function settings() {
     <p class="hint">NVIDIA answers send the question, session title, transcript excerpts and selected reference text to NVIDIA. This includes automatic answers, mock interviews and notes. Keep speech set to Local to avoid sending audio.</p>
     <label>NVIDIA API key<input id="speechKey" type="password" autocomplete="off" placeholder="nvapi-…" maxlength="518"></label>
     <div class="between"><small id="keyInfo" role="status">Checking key…</small><button class="small" type="button" id="forgetKey">Remove key</button></div>
+    <button type="button" id="testSpeech">Test NVIDIA speech</button>
+    <small id="speechCheckResult" role="status">Sends a new synthetic English question to NVIDIA on each test. Your microphone stays off.</small>
     <button type="button" id="testNvidia">Test saved NVIDIA answer key</button>
     <small id="nvidiaTestResult" role="status">Sends a short sample prompt to NVIDIA when clicked.</small>
     <button type="button" id="benchmarkNvidia">Fetch and test available models</button>
-    <small class="hint">Tests every catalog model with a synthetic chat prompt, up to two requests at a time. This may use API quota and take several minutes. Save the key first.</small>
+    <small class="hint">Ranks models by time to first answer text. Each run uses a fresh question shared by all models. This may use API quota and take several minutes. Save the key first.</small>
     <div id="modelResults" role="status" aria-live="polite"></div>
     ${window.perch.localModel ? check("fallback","On NVIDIA answer failure, restart locally with Qwen",prefs.fallback) : ""}
     <h2>Local diagram descriptions</h2>
@@ -406,6 +410,9 @@ function settings() {
     ${select("panel","Floating panel",[["748","Standard"],["900","Wide"],["1050","Extra wide"]],prefs.panel)}
     ${select("shortcut","Global answer key",[["Enter","Ctrl+Enter"],["J","Ctrl+J"],["K","Ctrl+K"]],prefs.shortcut)}
     ${select("retention","Delete completed sessions on startup (sync propagates deletions)",[["0","Keep until deleted"],["30","After 30 days"],["90","After 90 days"]],prefs.retention)}
+    ${check("fastAnswers","Prioritize fast replies during interviews and meetings",prefs.fastAnswers!==false)}
+    <small>Processes system audio in 40 ms frames. Uses local text if NVIDIA speech takes over 700 ms and a preview is available. Shortens live prompts and skips extra reasoning for Nemotron Lightning.</small>
+    ${select("pauseMs","Delay after speech recognition finishes",[["120","Quick · 0.12 s"],["600","Short · 0.6 s"],["1200","Standard · 1.2 s"],["2000","Long · 2 s"]],prefs.pauseMs || 120)}
     ${check("questions","Limit auto-answer to likely questions and requests",prefs.questions)}
     ${select("program","Coding practice",[["","General answers"],...["Python","JavaScript","Java","C++","Go","SQL"].map(t=>[t,t])],prefs.program)}
     <label>Reusable answer instructions<textarea maxlength="500" id="template">${esc(prefs.template)}</textarea></label>
@@ -421,7 +428,7 @@ function settings() {
   $("refreshDevices").onclick=()=>send({type:"devices"});
   $("audioTest").onclick=audioTest;
   $("changeMode").onclick=setupGuide;
-  let speechInstalled=false;
+  let speechInstalled=window.perch.speechReady;
   const speechButton=$("getSpeech"), speechStatus=$("speechModelStatus");
   window.perch.manage("speech-status").then(r=>{
     if(!speechStatus.isConnected) return;
@@ -501,7 +508,7 @@ function settings() {
       const r=await window.perch.manage("benchmark-nvidia");
       if (r.error) { result.textContent=r.error; return; }
       const successful=r.successful || [], failed=r.failed || [];
-      result.innerHTML="<p>"+successful.length+" successful · "+failed.length+" unsuccessful</p>"+
+      result.innerHTML="<p>"+esc(r.question)+"</p><p>Time to first answer text · "+successful.length+" successful · "+failed.length+" unsuccessful</p>"+
         successful.map((m,i)=>'<div class="between"><small>'+(i+1)+". "+esc(m.model)+" · "+m.ms+' ms</small><button type="button" class="small" data-model-index="'+i+'">Use</button></div>').join("")+
         (failed.length ? "<details><summary>Unsuccessful models</summary>"+failed.map(m=>"<small>"+esc(m.model)+" · "+esc(m.error)+"</small>").join("")+"</details>" : "");
       result.querySelectorAll("[data-model-index]").forEach(b=>b.onclick=()=>{
@@ -512,6 +519,20 @@ function settings() {
         notify("Model selected. Save settings to apply.");
       });
     } catch { result.textContent="Could not test NVIDIA models. Check your connection and saved key."; }
+    finally { button.disabled=false; }
+  };
+  $("testSpeech").onclick = async e => {
+    const button=e.currentTarget, label=$("speechCheckResult");
+    if (field.value.trim()) {
+      label.textContent="Save the new key before testing speech.";
+      return;
+    }
+    button.disabled=true;
+    label.textContent="Testing NVIDIA with a synthetic voice…";
+    try {
+      const result=await window.perch.manage("test-speech");
+      label.textContent=result.error || result.message;
+    } catch { label.textContent="Could not run the speech test."; }
     finally { button.disabled=false; }
   };
   $("testNvidia").onclick = async () => {
@@ -549,13 +570,14 @@ function settings() {
       retention:Number($("retention").value), template:$("template").value,
       program:$("program").value,
       vocabulary:$("vocabulary").value, fallback:!!$("fallback")?.checked,
-      smallModel: $("answerProvider").value === "small",
-      nvidiaModel: $("answerProvider").value === "local" ? "" : selectedNvidiaModel(),
+      pauseMs: Number($("pauseMs").value), fastAnswers:$("fastAnswers").checked,
+      smallModel: $("answerProvider").value==="local" ? !!prefs.smallModel : $("answerProvider").value==="small",
+      nvidiaModel: $("answerProvider").value === "local" ? prefs.nvidiaModel || "" : selectedNvidiaModel(),
     };
     for (const id of ["auto", "save", "voice", "detect", "callKeys", "questions", "clean", "punctuate", "speakers"])
       next[id] = $(id).checked;
     if(!next.cloud && !speechInstalled) return notify("Download local speech models first.");
-    if(!next.cloudAnswers && !window.perch.localModel) return notify("Download Qwen and reopen Perch first.");
+
     const key = field.value.trim();
     const result = await window.perch.key(key ? "save" : "status", key);
     if (!field.isConnected) return;
@@ -586,7 +608,7 @@ function serviceSettings() {
     <h2>Updates and startup</h2><p id="version"></p>
     ${check("login","Open Perch at Windows sign-in",read("login",false))}
     ${check("updates","Automatically download GitHub updates and install when Perch closes",read("updates",true))}
-    <p>For private releases use a fine-grained GitHub token with read-only Contents access to Perch-AI only, or open Releases in your browser. Installation requires your approval.</p>
+    <p>Automatic updates install on exit when enabled. Private releases require a GitHub token with read-only Contents access to Perch-AI.</p>
     <label>Optional GitHub update access<input type="password" id="updateToken" autocomplete="off" placeholder="github_pat_…"></label>
     ${check("rememberUpdate","Save verified access using Windows encryption",false)}
     <div class="toolbar"><button id="checkUpdate">Check now</button><button id="getUpdate" hidden>Download update</button><button id="releases">Open Releases</button><button id="removeAccess">Remove access</button></div>
@@ -689,6 +711,8 @@ function deviceFields() {
     .join("");
 }
 function setup(mode, existing) {
+  if (!existing && mode!=="Mock interview" && window.perch.localModel && !prefs.cloudAnswers && prefs.fastAnswers!==false)
+    send({type:"prepare-local", fast:true, action:"answer", loadOnly:true});
   const defaults = existing || read("answerDefaults", {});
   const choice = (id, label, items) => select(id, label, items.map(t => [t,t]), defaults[id]);
   dialog(
@@ -725,7 +749,7 @@ function setup(mode, existing) {
   ${docs.length ? '<div><div class="between"><h3>Reference documents</h3><button type="button" id="allDocs" class="small">Select all</button><button type="button" id="noDocs" class="small">None</button></div>' + docs.map((d, i) => check("doc" + i, esc(d.name), false)).join("") + "</div>" : ""}
   <div class="two">${choice("style","Answer length",["Concise","Balanced","Detailed"])}
   ${choice("tone","Tone",["Simple","Formal"])}</div>
-  <div class="two">${choice("format","Format",["Balanced","Paragraph","Bullet points"])}
+  <div class="two">${choice("format","Format",["Script + bullets","Full script","Bullet points","Balanced","Paragraph"])}
   <label>Answer language<input id="language" maxlength="40" value="${esc(defaults.language || "English")}"></label></div>
   ${check("star", "Use the STAR method for behavioral questions", defaults.star || defaults.style === "STAR method")}
   ${check("fillers", "Allow conversational fillers in paragraphs", defaults.fillers)}
@@ -753,7 +777,7 @@ function setup(mode, existing) {
         tone: $("tone").value,
         format: $("format").value,
         star: $("star").checked,
-        fillers: $("format").value === "Paragraph" && $("fillers").checked,
+        fillers: ["Paragraph","Full script"].includes($("format").value) && $("fillers").checked,
         language: $("language").value.trim() || "English",
         instructions: $("instructions").value.trim(),
         docs: docs.filter((_, i) => $("doc" + i).checked).map((d) => d.id),
@@ -821,7 +845,7 @@ function setup(mode, existing) {
   const jobFile = $("jobFile");
   jobFile.dataset.request = uuid();
   jobFile.onclick = () => send({type:"import", job:jobFile.dataset.request});
-  $("format").onchange = () => { $("fillers").disabled = $("format").value !== "Paragraph"; };
+  $("format").onchange = () => { $("fillers").disabled = !["Paragraph","Full script"].includes($("format").value); };
   $("format").onchange();
   $("mode").onchange = () => {
     $("auto").parentElement.hidden = $("mode").value === "Mock interview";
@@ -841,16 +865,8 @@ const labels = {
   coach: "Feedback",
   debrief: "Interview debrief",
 };
-function entry(who, text, cls = "") {
-  let body = esc(text);
-  if (cls === "answer") {
-    // Escape first. Only locally generated formatting tags enter the DOM.
-    body = body.split("```").map((part, i) => i % 2
-      ? "<pre>" + part.replace(/\b(def|class|function|const|let|var|for|in|if|else|while|return|import|from|public|static|void|int|new|SELECT|FROM|WHERE)\b/g,"<strong>$1</strong>") + "</pre>"
-      : part.replace(/^#{1,4} (.+)$/gm, "<strong>$1</strong>")
-          .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
-          .replace(/`([^`\n]+)`/g, "<code>$1</code>")).join("");
-  }
+function entry(who, text, cls = "", meta = {}) {
+  const body=cls==="answer" ? AnswerGuide.render(text,meta,esc) : esc(text);
   return `<div class="entry ${cls}"><b>${esc(who)}</b>${body}</div>`;
 }
 let answerIndex = -1;
@@ -939,9 +955,13 @@ function speakerName(line) {
 function draw() {
   const s = current;
   answerControls(s);
+  const liveDraft = Object.keys(audio).map(src=>({
+    source:src,
+    text:partial[src] || signals[src]?.phase || ""
+  })).filter(row=>row.text);
   if ($("liveText")) {
     const text = $("liveText");
-    text.textContent = Object.values(partial).filter(Boolean).join(" ") ||
+    text.textContent = liveDraft.map(row=>row.text).join(" ") ||
       s.lines.at(-1)?.text || (Object.keys(audio).length ? "Listening…" : "Turn on system audio or microphone");
     text.scrollLeft = text.scrollWidth;
   }
@@ -954,9 +974,7 @@ function draw() {
   }
   $("lines").innerHTML =
     s.lines.map((l) => entry(speakerName(l), l.text, l.source)).join("") +
-      Object.values(partial)
-        .filter(Boolean)
-        .map((t) => entry("Listening", t, "partial"))
+      liveDraft.map(row => entry(labels[row.source], row.text, "partial"))
         .join("") ||
     empty(
       "Waiting for speech",
@@ -969,7 +987,7 @@ function draw() {
         .map(
           (a) =>
             (a.question ? entry("You", a.question) : "") +
-            entry((a.flagged ? "★ " : "") + labels[a.action], a.text, "answer"),
+            entry((a.flagged ? "★ " : "") + labels[a.action], a.text, "answer", a),
         )
         .join("") ||
       empty(
@@ -986,6 +1004,7 @@ function room(s) {
   current = s;
   answerIndex = -1;
   manual = 0;
+  pendingTurn = "";
   ending = false;
   clearInterval(timer);
   clearTimeout(autoTimer);
@@ -1036,7 +1055,7 @@ function room(s) {
   if ($("floatBars")) bindBars();
   $("again").onclick=()=>{
     const last=s.answers.at(answerIndex);
-    if(last) request(last.action,last.question||"");
+    if(last) request(last.action,last.question||"",last.heard||"",last);
   };
   if (!live) $("reviewFeedback").onclick = () => reviewFeedback(s);
   function browse(index) {
@@ -1060,6 +1079,7 @@ function room(s) {
     "Clear answers", () => {
       if (busy) cancel();
       s.answers = [];
+      send({type:"forget-turn"});
       answerIndex = -1;
       draw();
       return persist();
@@ -1123,7 +1143,10 @@ function room(s) {
       "Clear",
       () => {
         clearTimeout(autoTimer);
+        pendingTurn = "";
         s.lines = [];
+        send({type:"forget-turn"});
+        for (const a of s.answers) a.lineCount=0;
         delete s.speakerNames;
         persist();
         draw();
@@ -1160,15 +1183,18 @@ function room(s) {
       return;
     }
     const question = $("question").value.trim();
-    if (!question && !s.lines.length)
+    const preview = partial.system ? polish(partial.system,prefs) : "";
+    const latestTurn = question ? "" : [pendingTurn,preview].filter(Boolean).join(" ");
+    if (!question && !latestTurn && !s.lines.length)
       return notify("Enter a question or add transcript text first.");
+    if (!question && partial.system && signals.system) signals.system.handled={sequence:signals.system.sequence};
     manual = Date.now();
-    clearTimeout(autoTimer);
+    resetTurn();
     const ask = () => {
-      request(live ? (s.mode === "Meeting" ? "meeting" : "answer") : "ask", question);
+      request(live ? (s.mode === "Meeting" ? "meeting" : "answer") : "ask", question, latestTurn);
       if (busy) $("question").value = "";
     };
-    if (!question && live && !mock && s.lines.every(line => line.source === "mic"))
+    if (!question && !latestTurn && live && !mock && s.lines.every(line => line.source === "mic"))
       return dialog("Only your microphone was heard", "<p>Enable system audio to include the other speaker, or answer using your voice alone.</p>", "Use microphone text", ask);
     ask();
   };
@@ -1184,6 +1210,10 @@ function room(s) {
       ? request(mock ? "debrief" : "notes")
       : notify("Add transcript text first.");
   if (!live) return;
+  if (!mock && window.perch.localModel && !prefs.cloudAnswers && prefs.fastAnswers!==false) {
+    const prompt=answerPayload(s,s.mode==="Meeting" ? "meeting" : "answer");
+    send({...prompt,type:"prepare-local", context:prompt.context.slice(0,360)});
+  }
   timer = setInterval(tick, 1000);
   $("moveDisplay").onclick = () => send({type:"next-display"});
   send({ type: "pin", value: true, shortcuts: prefs.callKeys, panel:prefs.panel, shortcut:prefs.shortcut });
@@ -1239,12 +1269,14 @@ function room(s) {
   } else
     $("auto").onchange = () => {
       s.auto = $("auto").checked;
-      if (!s.auto) clearTimeout(autoTimer);
+      resetTurn();
       persist();
     };
 }
 function toggle(source, device = prefs[source] || "") {
   if (audio[source]) {
+    if (source==="system") resetTurn();
+    if (signals[source]) signals[source].stopping=true;
     send({ type: "stop", source });
     return;
   }
@@ -1254,6 +1286,7 @@ function toggle(source, device = prefs[source] || "") {
     type: "listen",
     language: prefs.cloud ? "en" : prefs.speechLanguage || "en",
     clean: !!prefs.clean,
+    fast: prefs.fastAnswers!==false && current.mode!=="Mock interview",
     speakers: source==="system" && !!prefs.speakers,
     speakerSession: current.id,
     speakerStart: current.lines.reduce((n,l)=>Math.max(n,l.speaker || 0),0),
@@ -1296,55 +1329,85 @@ function endSession() {
   if (Object.keys(audio).length) setTimeout(finish, 500);
   else finish();
 }
+function resetTurn() {
+  clearTimeout(autoTimer);
+  pendingTurn = "";
+}
+
+function scheduleTurn() {
+  clearTimeout(autoTimer);
+  const session = current;
+  if (!pendingTurn || !session?.auto || ending || session.ended || session.mode==="Mock interview") return;
+  if (signals.system?.phase || partial.system || signals.system?.stopping) return;
+  const delay = turnDelay(pendingTurn,prefs.pauseMs);
+  autoTimer = setTimeout(function afterPause() {
+    if (current!==session || !session.auto || ending || session.ended || !pendingTurn) return;
+    if (signals.system?.phase || partial.system || signals.system?.stopping) return;
+    const cooldown = manual + (prefs.fastAnswers===false ? 5000 : 450) - Date.now();
+    if (busy || modal.open || cooldown>0) {
+      autoTimer = setTimeout(afterPause, Math.max(80,cooldown));
+      return;
+    }
+    const text=pendingTurn;
+    pendingTurn="";
+    if (acknowledgement(text) || (prefs.questions && !likelyQuestion(text) &&
+        !(session.answers.length && AnswerGuide.continuation(text)))) return;
+    request(session.mode==="Meeting" ? "meeting" : "answer", "", text);
+  }, delay);
+}
+
 function addLine(source, text, forced = false, speaker = null) {
-  if (!text.trim()) return;
-  if (source==="system") clearTimeout(autoTimer);
-  current.lines.push({ source, text: text.trim(), ...(speaker ? {speaker} : {}) });
-  persist();
+  text=text.trim();
+  if (text) {
+    current.lines.push({ source, text, ...(speaker ? {speaker} : {}) });
+    persist();
+  }
   draw();
-  if (source === "mic" && $("handsFree")?.checked && !ending && !forced && audio.mic) {
+  if (source==="system" && current.mode!=="Mock interview") {
+    if (forced || !current.auto || ending || signals.system?.stopping) return resetTurn();
+    if (text && !acknowledgement(text)) pendingTurn=[pendingTurn,text].filter(Boolean).join(" ").slice(-1800);
+    scheduleTurn();
+  }
+  if (source==="mic" && text && $("handsFree")?.checked && !ending && !forced && audio.mic) {
     const session = current;
     clearTimeout(autoTimer);
     autoTimer = setTimeout(() => {
       if (current === session && !ending && audio.mic && $("handsFree")?.checked &&
-          !busy && !modal.open && !partial.mic) $("next").click();
+          !busy && !modal.open && !partial.mic && !signals.mic?.phase) $("next").click();
     }, 500);
-  }
-  if (
-    source === "system" &&
-    !forced &&
-    (!prefs.questions || likelyQuestion(text)) &&
-    current.auto &&
-    current.mode !== "Mock interview" &&
-    !ending
-  ) {
-    clearTimeout(autoTimer);
-    autoTimer = setTimeout(function afterPause() {
-      if (!current?.auto || ending || current.ended) return;
-      const cooldown = manual + 5000 - Date.now();
-      if (busy || modal.open || cooldown > 0) {
-        autoTimer = setTimeout(afterPause, Math.max(300, cooldown));
-        return;
-      }
-      request(current.mode === "Meeting" ? "meeting" : "answer", "", text);
-    }, 1200);
   }
 }
 const transcript = () =>
   current.lines.map((l) => (speakerName(l)) + ": " + l.text).join("\n");
-function request(action, question = "", heard = "") {
+function request(action, question = "", heard = "", retry = null) {
   if (busy || ending) return;
   if (!window.perch.localModel && !prefs.cloudAnswers)
     return notify("Choose NVIDIA or download Qwen in Settings first.");
   expandCoach();
   const s = current;
+  const anchor=retry ? s.answers.find(a=>a.id===retry.parentId) : answerIndex>=0 && !heard ? s.answers[answerIndex] : null;
   if (answerIndex >= 0) {
     answerIndex = -1;
     draw();
   }
   speechSynthesis.cancel();
-  busy = { id: uuid(), action, question, text: "" };
+  if (!heard && !question && ["answer","meeting"].includes(action)) {
+    heard = [...s.lines].reverse().find(l=>l.source==="system" && !acknowledgement(l.text))?.text || s.lines.at(-1)?.text || "";
+  }
+  const payload=answerPayload(s,action,question,heard,anchor,retry);
+  busy = { id: uuid(), action, question, heard, text: "", lineCount:s.lines.length,
+    kind:payload.kind, format:payload.format, parentId:payload.parentId };
   answerControls(s);
+  $("ask").textContent = "Stop";
+  $("progress").textContent = prefs.cloudAnswers ? "Waiting for NVIDIA…" : "Thinking locally…";
+  send({type:"generate", id:busy.id, ...payload});
+}
+function answerPayload(s,action,question="",heard="",anchor=null,retry=null) {
+  const query=question || heard;
+  const conversational=["answer","meeting","ask"].includes(action);
+  const history=retry ? {...s,answers:s.answers.slice(0,s.answers.indexOf(retry)),lines:s.lines.slice(0,retry.lineCount)} : s;
+  const plan=conversational ? AnswerGuide.plan(history,query,!!prefs.cloudAnswers,anchor) : {};
+  const fast=prefs.fastAnswers!==false && ["answer","meeting"].includes(action) && !s.ended;
   const resume = docs.find(d => d.id === s.resume);
   const ref = [
     s.context,
@@ -1352,39 +1415,31 @@ function request(action, question = "", heard = "") {
     resume && "Résumé\n" + resume.text,
     ...docs.filter((d) => d !== resume && s.docs.includes(d.id)).map((d) => d.text),
   ].filter(Boolean);
-  const size = Math.floor(3000 / Math.max(1, ref.length));
-  const context = ref.map((t) => t.slice(0, size)).join("\n");
-  $("ask").textContent = "Stop";
-  $("progress").textContent = prefs.cloudAnswers ? "Waiting for NVIDIA…" : "Thinking locally…";
-  const follow =
-    action === "ask" || (question && ["answer", "meeting"].includes(action))
-      ? s.answers
-          .slice(-2)
-          .map((a) => a.question + "\n" + a.text)
-          .join("\n")
-      : "";
-  send({
-    type: "generate",
+  const context = referenceContext(ref, [query,plan.topic].filter(Boolean).join(" ") || s.lines.at(-1)?.text || s.title,
+    fast && !prefs.cloudAnswers ? 1100 : 3000);
+  return {
+    fast, ...plan, sessionId:s.id,
     fallback: !!prefs.fallback && window.perch.localModel,
     cloud: !!prefs.cloudAnswers,
     smallModel: !!prefs.smallModel,
     nvidiaModel: prefs.nvidiaModel || "",
-    id: busy.id,
     action,
-    question: heard || question,
+    question: question || heard,
     language: s.language,
     instructions: [s.instructions,prefs.program && ("For coding tasks use "+prefs.program+" with fenced code, explain time and space complexity and include test cases. In mock questions ask for a solution without revealing it.")].filter(Boolean).join(" "),
     title: [s.title, s.company].filter(Boolean).join(" at "),
     style:
       action === "answer" || action === "meeting"
-        ? [s.style, s.tone, s.format, s.star && "Use STAR for behavioral questions",
+        ? [s.style, s.tone, s.star && plan.kind!=="star" && !fast && "Use STAR for behavioral questions",
            s.fillers && "Use occasional conversational fillers"].filter(Boolean).join(". ")
         : action === "mock"
           ? (s.focus || "Mixed") + " interview."
           : "",
     context,
-    transcript: transcript() + "\n" + follow,
-  });
+    transcript: (fast && action==="answer" && history.answers.length && !plan.memory && query
+      ? history.lines.slice(history.answers.at(-1).lineCount ?? 0) : history.lines)
+      .map(l=>speakerName(l)+": "+l.text).join("\n"),
+  };
 }
 function speakChunk(text, progress) {
   if(!text.trim()) return;
@@ -1512,7 +1567,7 @@ window.perch.on((m) => {
     return;
   }
   if (m.type === "closed-to-icon") {
-    clearTimeout(autoTimer);
+    resetTurn();
     speechSynthesis.cancel();
     cancel();
     if ($("speechKey")) $("speechKey").value = "";
@@ -1525,10 +1580,11 @@ window.perch.on((m) => {
   if (m.type === "ready" && !read("guided",false) && !current && !modal.open && !window.perch.testing) {store("guided",true);setupGuide();}
   if (m.type === "ready" || m.type === "offline") {
     const ok = m.type === "ready";
-    $("status").textContent = ok ? "Local engine ready" : "Engine offline";
+    $("status").textContent = ok ? "Engine ready" : "Engine offline";
     document.body.classList.toggle("ready", ok);
     if (!ok) {
-      for (const src in audio) delete audio[src];
+      resetTurn();
+      for (const src in audio) { delete audio[src]; delete partial[src]; delete signals[src]; }
       sourceState();
       cancel();
       notify("Engine interrupted. Reconnect devices when ready or restart Perch.");
@@ -1558,6 +1614,7 @@ window.perch.on((m) => {
     return;
   }
   if (m.type === "error") {
+    if (m.ticket && m.ticket!==audio[m.source]) return;
     notify(m.message);
     if (m.id && m.id === busy?.id && busy.question && !$("question").value)
       $("question").value = busy.question;
@@ -1641,21 +1698,41 @@ window.perch.on((m) => {
       btn.classList.add("active");
       draw();
     }
-    if (m.type === "partial") {
-      if (src === "mic" && m.text && $("handsFree")?.checked) {
-        interruptVoice();
+    if (m.type==="speech" || m.type==="transcribing") {
+      const signal=signals[src];
+      if(!signal || signal.stopping) return;
+      signal.sequence=m.sequence;
+      signal.phase=m.type==="speech" ? "Hearing speech…" : "Transcribing…";
+      if (m.type==="speech") {
+        delete partial[src];
+        if (src==="system") clearTimeout(autoTimer);
+        if (src==="mic" && $("handsFree")?.checked) interruptVoice();
       }
-      if (src === "system" && m.text) clearTimeout(autoTimer);
-      partial[src] = m.text;
+      draw();
+    }
+    if (m.type === "partial") {
+      if (src==="mic" && m.text && $("handsFree")?.checked) interruptVoice();
+      partial[src]=m.text;
+      if (src==="system") {
+        if (m.text) clearTimeout(autoTimer);
+        else scheduleTurn();
+      }
       draw();
     }
     if (m.type === "final") {
+      const signal=signals[src];
+      // An older API reply must not clear the preview of a newer utterance.
+      if (!m.sequence || signal?.sequence===m.sequence) {
+        delete partial[src];
+        if (signal) signal.phase="";
+      }
       if(src==="mic" && m.text.trim() && !m.forced && $("handsFree")?.checked) interruptVoice();
-      delete partial[src];
-      addLine(src, polish(m.text,prefs), m.forced, m.speaker);
-      draw();
+      const handled = signal?.handled && signal.handled.sequence===m.sequence;
+      if (handled) delete signal.handled;
+      addLine(src, polish(m.text,prefs), m.forced || signal?.stopping || !!handled, m.speaker);
     }
     if (m.type === "stopped") {
+      if (src==="system") resetTurn();
       if (src === "mic" && $("handsFree")) {
         clearTimeout(autoTimer);
         if($("handsFree").checked){
@@ -1702,7 +1779,7 @@ window.perch.on((m) => {
       output.className = "entry answer";
       $("answers").append(output);
     }
-    output.textContent = busy.text;
+    output.innerHTML = AnswerGuide.render(busy.text,busy,esc,false);
     $("answers").scrollTop = $("answers").scrollHeight;
   }
   if (m.type === "done") complete();

@@ -98,6 +98,76 @@ class AppTests(unittest.TestCase):
             self.assertTrue(emit.call_args.kwargs["deviceFailed"])
             audio.return_value.get_default_input_device_info.assert_not_called()
 
+    def test_keep_meeting_answers_focused(self):
+        data=dict(action="meeting",title="Call",context="",transcript="Hello",question="Capital of France?")
+        system,user=engine.messages(data)
+        self.assertIn("only when requested",system["content"])
+        self.assertTrue(user["content"].endswith(data["question"]))
+        data.update(action="notes",question="")
+        system,user=engine.messages(data)
+        self.assertIn("Write concise meeting notes",user["content"])
+
+    def test_live_prompt_and_local_preparation(self):
+        data=dict(fast=True,action="answer",title="Role",style="Formal",language="French",
+                  instructions="Use an example",context="Reference",transcript="Other: How do you prioritize?",
+                  question="How do you prioritize?")
+        system,user=engine.messages(data)
+        self.assertEqual(user["content"].count(data["question"]),1)
+        for part in ("French","Formal","Use an example"):
+            self.assertIn(part,system["content"])
+        with patch.object(engine,"llm") as model, patch.object(engine,"emit") as emit, \
+             patch.object(Path,"is_file",return_value=True):
+            engine.prepare_local(dict(data,cloud=True))
+            engine.prepare_local(dict(data,action="notes"))
+            model.create_chat_completion.assert_not_called()
+            engine.prepare_local(data)
+            self.assertEqual(model.create_chat_completion.call_args.kwargs["max_tokens"],1)
+            emit.assert_not_called()
+
+    def test_followup_prompt_reuse_only_within_one_chain(self):
+        data=dict(sessionId="room",parentId="a",fast=True,action="answer",memory="Previous reply",
+                  title="Sales",context="",transcript="",question="What about that?")
+        prompt=engine.messages(data)
+        previous=("room","a",prompt,"Prior suggestion","")
+        chain=engine.continued_prompt(data,prompt,previous)
+        self.assertEqual(chain[-2],dict(role="assistant",content="Prior suggestion"))
+        self.assertEqual(chain[-1]["content"],data["question"])
+        for changes in (dict(sessionId="other"),dict(parentId="b"),dict(spoken=True),
+                        dict(context="New material"),dict(focus="option"),dict(memory="")):
+            self.assertIs(engine.continued_prompt(dict(data,**changes),prompt,previous),prompt)
+
+    def test_explicit_point_and_layout(self):
+        data=dict(fast=True,action="answer",format="Script + bullets",title="Developer",
+                  context="",transcript="Other: Why the second option?",question="Why the second option?",
+                  memory="First: backup, second: archive",focus="archive",resolved="Why archive?")
+        system,user=engine.messages(data)
+        self.assertIn("bullets",system["content"])
+        self.assertIn("Why archive?",user["content"])
+        self.assertNotIn("backup",user["content"])
+
+    def test_unrelated_previous_question_does_not_distract_local_model(self):
+        data=dict(fast=True,action="answer",title="Role",context="",
+                  transcript="Other: Explain the payroll system.",
+                  question="How would you teach a beginner to swim?")
+        self.assertNotIn("payroll",engine.messages(data)[1]["content"])
+        for question in ["What about security?", "How would you check that it works?", "Why?"]:
+            self.assertIn("payroll",engine.messages(dict(data,question=question))[1]["content"])
+        self.assertIn("payroll",engine.messages(dict(data,action="meeting"))[1]["content"])
+
+    def test_quick_nvidia_settings_only_for_live_lightning(self):
+        data=dict(fast=True,cloud=True,action="meeting",id="abc",key="sample",title="Review",
+                  context="",question="What is the schedule?",transcript="",
+                  nvidiaModel="nvidia/nemotron-3.5-lightning-30b-a3b")
+        with patch.object(engine.chat_client,"post") as post, patch.object(engine,"emit"):
+            response=post.return_value.__enter__.return_value
+            response.status_code=200
+            response.iter_lines.return_value=[b'data: [DONE]']
+            engine.nvidia_answer(data,threading.Event())
+            self.assertFalse(post.call_args.kwargs["json"]["chat_template_kwargs"]["enable_thinking"])
+            for override in [dict(fast=False),dict(action="notes"),dict(nvidiaModel="other")]:
+                engine.nvidia_answer(dict(data,**override),threading.Event())
+                self.assertNotIn("chat_template_kwargs",post.call_args.kwargs["json"])
+
     def test_answer_preferences(self):
         system, user = engine.messages(dict(action="answer", title="Test", context="Resume",
             style="Formal. Bullet points", instructions="Use examples", language="Spanish",
@@ -107,7 +177,7 @@ class AppTests(unittest.TestCase):
         self.assertIn("Resume", user["content"])
 
     @patch.object(engine, "emit")
-    @patch.object(engine.requests, "post")
+    @patch.object(engine.chat_client, "post")
     def test_cloud_answers(self, post, emit):
         data = dict(id="t", cloud=True, key="test-key", title="Interview",
                     context="", action="answer", question="Capital?", transcript="France")
